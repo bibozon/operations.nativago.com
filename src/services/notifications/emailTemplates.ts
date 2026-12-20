@@ -18,6 +18,8 @@ export interface BookingMailData {
   meetingPoint: string | null;
   reason: string | null;
   voucherUrl: string;
+  /** Enlace para valorar la experiencia (sitio público con token, o Marketplace). */
+  reviewUrl: string;
   panelUrl: string;
   lang: Lang;
 }
@@ -90,10 +92,10 @@ export function guestBookingReceived(d: BookingMailData): RenderedMail {
   const body = pt
     ? `<p>Olá <strong>${esc(d.guestName)}</strong>,</p>
        <p>Recebemos o seu pedido de reserva. O operador vai confirmá-la em breve e você receberá outro e-mail. O pagamento é feito diretamente ao operador no dia da atividade.</p>
-       ${detailsBlock(d, labels)}${button(d.voucherUrl, 'Ver minha reserva')}`
+       ${detailsBlock(d, labels)}${button(d.voucherUrl, 'Ver minha reserva e QR de check-in')}`
     : `<p>Hola <strong>${esc(d.guestName)}</strong>,</p>
        <p>Recibimos tu solicitud de reserva. El operador la confirmará pronto y recibirás otro correo. El pago se hace directamente al operador el día de la actividad.</p>
-       ${detailsBlock(d, labels)}${button(d.voucherUrl, 'Ver mi reserva')}`;
+       ${detailsBlock(d, labels)}${button(d.voucherUrl, 'Ver mi reserva y QR de check-in')}`;
   return {
     to: d.guestEmail,
     subject: pt ? `Pedido de reserva recebido — ${d.experienceTitle}` : `Solicitud de reserva recibida — ${d.experienceTitle}`,
@@ -133,10 +135,10 @@ export function guestBookingConfirmed(d: BookingMailData): RenderedMail {
   const body = pt
     ? `<p>Olá <strong>${esc(d.guestName)}</strong>,</p>
        <p>Boas notícias: a sua reserva foi <strong>confirmada</strong>. Apresente o QR da sua reserva no check-in e pague o valor diretamente ao operador.</p>
-       ${detailsBlock(d, labels)}${meeting}${button(d.voucherUrl, 'Abrir voucher com QR')}`
+       ${detailsBlock(d, labels)}${meeting}${button(d.voucherUrl, 'Abrir QR de check-in')}`
     : `<p>Hola <strong>${esc(d.guestName)}</strong>,</p>
        <p>Buenas noticias: tu reserva fue <strong>confirmada</strong>. Presenta el QR de tu reserva en el check-in y paga el valor directamente al operador.</p>
-       ${detailsBlock(d, labels)}${meeting}${button(d.voucherUrl, 'Abrir voucher con QR')}`;
+       ${detailsBlock(d, labels)}${meeting}${button(d.voucherUrl, 'Abrir QR de check-in')}`;
   return {
     to: d.guestEmail,
     subject: pt ? `Reserva confirmada — ${d.experienceTitle}` : `Reserva confirmada — ${d.experienceTitle}`,
@@ -183,7 +185,7 @@ export function operatorBookingCancelled(d: BookingMailData): RenderedMail {
 }
 
 // Pedido de valoración tras el check-in — al viajero.
-export function guestReviewRequest(d: BookingMailData & { reviewUrl: string }): RenderedMail {
+export function guestReviewRequest(d: BookingMailData): RenderedMail {
   const pt = d.lang === 'pt';
   const body = pt
     ? `<p>Olá <strong>${esc(d.guestName)}</strong>,</p>

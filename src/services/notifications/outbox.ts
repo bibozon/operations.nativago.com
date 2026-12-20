@@ -5,6 +5,7 @@
 
 import type { Prisma, PrismaClient } from '@prisma/client';
 import prisma from '@/lib/db';
+import { guestLinks } from '@/lib/bookingLink';
 import { sendEmail, isEmailConfigured } from '@/lib/mailer';
 import {
   langForCountry,
@@ -60,10 +61,11 @@ export async function enqueueNotifications(db: Db, bookingId: number, items: Out
   });
 }
 
-function requireBaseUrl(): string {
-  const base = (process.env.MVP_PUBLIC_URL ?? '').trim().replace(/\/+$/, '');
-  if (!base) throw new Error('MVP_PUBLIC_URL no configurada — no se puede armar el enlace del correo');
-  return base;
+// Panel del operador: en el CMS detrás del Marketplace (MVP_PUBLIC_URL) o, sin él, el propio CMS (CMS_PUBLIC_URL).
+function operatorPanelUrl(mvpBase: string | null): string {
+  const base = mvpBase ?? ((process.env.CMS_PUBLIC_URL ?? '').trim().replace(/\/+$/, '') || null);
+  if (!base) throw new Error('MVP_PUBLIC_URL o CMS_PUBLIC_URL no configurada — no se puede armar el enlace del panel');
+  return `${base}/cms/admin/bookings`;
 }
 
 async function loadMailData(bookingId: number): Promise<BookingMailData | null> {
@@ -82,7 +84,8 @@ async function loadMailData(bookingId: number): Promise<BookingMailData | null> 
   });
   if (!booking || !booking.bookingCode) return null;
 
-  const base = requireBaseUrl();
+  const mvpBase = (process.env.MVP_PUBLIC_URL ?? '').trim().replace(/\/+$/, '') || null;
+  const links = guestLinks({ code: booking.bookingCode, email: booking.customerEmail, mvpBase });
   return {
     bookingCode: booking.bookingCode,
     experienceTitle: booking.experience.title,
@@ -95,8 +98,9 @@ async function loadMailData(bookingId: number): Promise<BookingMailData | null> 
     operatorEmail: booking.experience.operator.email,
     meetingPoint: booking.experience.meetingPoint,
     reason: booking.cancelReason,
-    voucherUrl: `${base}/mis-reservas/${encodeURIComponent(booking.bookingCode)}`,
-    panelUrl: `${base}/cms/admin/bookings`,
+    voucherUrl: links.voucherUrl,
+    reviewUrl: links.reviewUrl,
+    panelUrl: operatorPanelUrl(mvpBase),
     lang: langForCountry(booking.experience.country?.code),
   };
 }
@@ -115,7 +119,7 @@ function render(event: string, recipient: string, data: BookingMailData): Render
     case 'BOOKING_CANCELLED:OPERATOR':
       return operatorBookingCancelled(data);
     case 'REVIEW_REQUEST:GUEST':
-      return guestReviewRequest({ ...data, reviewUrl: `${requireBaseUrl()}/calificar/${encodeURIComponent(data.bookingCode)}` });
+      return guestReviewRequest(data);
     default:
       throw new Error(`Aviso no soportado: ${key}`);
   }
