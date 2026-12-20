@@ -1,3 +1,4 @@
+import { randomInt } from 'node:crypto';
 import prisma from '@/lib/db';
 
 // Alfabeto sin I, O, 0, 1 para evitar confusión visual al leerlo en voz alta.
@@ -6,7 +7,8 @@ const CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 function randomCode(): string {
   let code = 'NV-';
   for (let i = 0; i < 6; i++) {
-    code += CHARS[Math.floor(Math.random() * CHARS.length)];
+    // Aleatorio criptográfico: el código va en el QR y sirve para consultar la reserva.
+    code += CHARS[randomInt(CHARS.length)];
   }
   return code;
 }

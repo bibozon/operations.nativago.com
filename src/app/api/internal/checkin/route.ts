@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { timingSafeEqual } from 'node:crypto';
 import { performCheckIn } from '@/services/booking/checkin';
+import { safeEqual } from '@/lib/secureCompare';
 
 // Ruta de SERVICIO A SERVICIO: la llama el servicio `checkin` del panel nuevo de operadores
 // (nativago-paneles) después de validar el pase QR o el PIN, el operador y la ventana.
@@ -17,17 +17,10 @@ function configuredKey(): string | null {
   return key.length >= MIN_KEY_LENGTH ? key : null;
 }
 
-function keyMatches(given: string | null, expected: string): boolean {
-  if (!given) return false;
-  const a = Buffer.from(given);
-  const b = Buffer.from(expected);
-  return a.length === b.length && timingSafeEqual(a, b);
-}
-
 export async function POST(req: NextRequest) {
   const expected = configuredKey();
   if (!expected) return NextResponse.json({ ok: false }, { status: 404 });
-  if (!keyMatches(req.headers.get('x-service-key'), expected)) {
+  if (!safeEqual(req.headers.get('x-service-key'), expected)) {
     return NextResponse.json({ ok: false }, { status: 401 });
   }
 

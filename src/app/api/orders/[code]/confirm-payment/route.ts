@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { safeEqual } from '@/lib/secureCompare';
 import prisma from '@/lib/db';
 
 // Confirmación de pago server-to-server — la llama el backend del
@@ -19,7 +20,7 @@ export const runtime = 'nodejs';
 function isAuthorized(req: NextRequest): boolean {
   const bearer = req.headers.get('authorization')?.replace(/^Bearer\s+/i, '');
   const expected = process.env.CMS_ORDERS_API_KEY;
-  return Boolean(bearer && expected && bearer === expected);
+  return safeEqual(bearer, expected);
 }
 
 export async function POST(

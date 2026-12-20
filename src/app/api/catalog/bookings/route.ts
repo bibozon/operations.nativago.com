@@ -6,6 +6,7 @@ import prisma from '@/lib/db';
 import { getActivePaymentProvider } from '@/infrastructure/payments/PaymentProviderRegistry';
 import { generateUniqueBookingCode } from '@/lib/bookingCode';
 import { checkRateLimit } from '@/lib/rateLimit';
+import { safeEqual } from '@/lib/secureCompare';
 
 export const runtime = 'nodejs';
 
@@ -342,8 +343,8 @@ export async function POST(req: NextRequest) {
 function hasValidServerKey(req: NextRequest): boolean {
   const legacyKey = req.headers.get('x-internal-api-key');
   const bearerKey = req.headers.get('authorization')?.replace(/^Bearer\s+/i, '');
-  const validLegacy = Boolean(legacyKey && process.env.INTERNAL_API_KEY && legacyKey === process.env.INTERNAL_API_KEY);
-  const validBearer = Boolean(bearerKey && process.env.CMS_ORDERS_API_KEY && bearerKey === process.env.CMS_ORDERS_API_KEY);
+  const validLegacy = safeEqual(legacyKey, process.env.INTERNAL_API_KEY);
+  const validBearer = safeEqual(bearerKey, process.env.CMS_ORDERS_API_KEY);
   if (validLegacy || validBearer) return true;
   const anyKeyConfigured = Boolean(process.env.INTERNAL_API_KEY || process.env.CMS_ORDERS_API_KEY);
   return !anyKeyConfigured && process.env.VERCEL_ENV !== 'production';

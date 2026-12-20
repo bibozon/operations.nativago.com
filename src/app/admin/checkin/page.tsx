@@ -3,18 +3,11 @@
 import { useEffect, useState } from 'react';
 import { Scanner } from '@yudiel/react-qr-scanner';
 import { apiPath } from '@/lib/apiPath';
+import { extractBookingCode, shouldRetryPending } from '@/lib/checkinQr';
 
 type ScanStatus = '' | 'OK' | 'ERROR';
 
-// El QR de una reserva codifica "NATIVAGO:<bookingCode>" (texto plano, no
-// JSON) — ver QRCode.toDataURL en src/app/api/catalog/bookings/route.ts.
-const QR_PREFIX = 'NATIVAGO:';
-
-function extractBookingCode(qrText: string): string | null {
-  if (!qrText.startsWith(QR_PREFIX)) return null;
-  const code = qrText.slice(QR_PREFIX.length).trim();
-  return code || null;
-}
+// Formatos de QR aceptados (el de siempre y el firmado del panel nuevo): ver src/lib/checkinQr.ts.
 
 export default function CheckinPage() {
   const [status, setStatus] = useState<ScanStatus>('');
@@ -172,7 +165,8 @@ export default function CheckinPage() {
               body: JSON.stringify({ bookingCode }),
             });
 
-            if (!res.ok) {
+            // Un rechazo definitivo (cancelada, vencida, de otro operador) no se reintenta para siempre.
+            if (!res.ok && shouldRetryPending(res.status)) {
               stillPending.push(bookingCode);
             }
           } catch {
