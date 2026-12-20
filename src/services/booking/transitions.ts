@@ -7,7 +7,7 @@ import prisma from '@/lib/db';
 import { enqueueNotifications, flushForBooking, type OutboxItem } from '@/services/notifications/outbox';
 
 export interface Actor {
-  role: string; // SUPERADMIN | SUPPORT | OPERATOR_AGENCY | OPERATOR_FREELANCE | CUSTOMER | SYSTEM
+  role: string; // SUPERADMIN | SUPPORT | OPERATOR_AGENCY | OPERATOR_FREELANCE | CUSTOMER | SYSTEM | PANEL_SERVICE
   userId?: number | null;
 }
 
@@ -102,10 +102,14 @@ export async function recordCheckIn(params: {
       if (booking.status === 'CANCELLED') return { ok: false, reason: 'cancelled' };
       if (booking.checkedInAt) return { ok: true, alreadyCheckedIn: true };
 
-      await tx.booking.update({
-        where: { id: booking.id },
+      // Actualización condicionada: si dos escaneos llegan a la vez (dos operarios, o un
+      // reintento al recuperar señal), solo uno la gana; el otro no crea un segundo evento
+      // ni un segundo aviso de valoración.
+      const updated = await tx.booking.updateMany({
+        where: { id: booking.id, checkedInAt: null, status: { not: 'CANCELLED' } },
         data: { status: 'CONFIRMED', checkedInAt: new Date() },
       });
+      if (updated.count === 0) return { ok: true, alreadyCheckedIn: true };
       await tx.bookingEvent.create({
         data: {
           bookingId: booking.id,
