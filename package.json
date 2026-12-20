@@ -6,7 +6,8 @@
     "build": "prisma generate && next build",
     "start": "next start",
     "bddgen": "bddgen",
-    "test:bdd": "bddgen && playwright test"
+    "test:bdd": "bddgen && playwright test",
+    "test": "npx --yes vitest@3.2.7 run"
   },
   "dependencies": {
     "@prisma/client": "^5.21.1",

@@ -6,7 +6,7 @@ import prisma from '@/lib/db';
 import { getActivePaymentProvider } from '@/infrastructure/payments/PaymentProviderRegistry';
 import { generateUniqueBookingCode } from '@/lib/bookingCode';
 import { checkRateLimit } from '@/lib/rateLimit';
-import { safeEqual } from '@/lib/secureCompare';
+import { hasValidServerKey } from '@/lib/serverKey';
 
 export const runtime = 'nodejs';
 
@@ -337,19 +337,7 @@ export async function POST(req: NextRequest) {
 // por email" que ya usaba el marketplace (sin login del lado del CMS).
 // Con `?all=true` + header x-internal-api-key correcto, devuelve todas las
 // reservas (uso interno: paneles admin/ventas del marketplace).
-// Autenticación servidor-a-servidor (el Marketplace). Acepta el header interno
-// legado y el Bearer CMS_ORDERS_API_KEY. Sin ninguna clave configurada solo se
-// permite fuera de producción (para no bloquear pruebas locales/preview).
-function hasValidServerKey(req: NextRequest): boolean {
-  const legacyKey = req.headers.get('x-internal-api-key');
-  const bearerKey = req.headers.get('authorization')?.replace(/^Bearer\s+/i, '');
-  const validLegacy = safeEqual(legacyKey, process.env.INTERNAL_API_KEY);
-  const validBearer = safeEqual(bearerKey, process.env.CMS_ORDERS_API_KEY);
-  if (validLegacy || validBearer) return true;
-  const anyKeyConfigured = Boolean(process.env.INTERNAL_API_KEY || process.env.CMS_ORDERS_API_KEY);
-  return !anyKeyConfigured && process.env.VERCEL_ENV !== 'production';
-}
-
+// Solo con clave de servidor válida (ver lib/serverKey.ts).
 export async function GET(req: NextRequest) {
   const wantsAll = req.nextUrl.searchParams.get('all') === 'true';
 
@@ -358,7 +346,7 @@ export async function GET(req: NextRequest) {
     // (x-internal-api-key + INTERNAL_API_KEY) y el Bearer token que el
     // marketplace ya usa para /api/orders (CMS_ORDERS_API_KEY) — mismo
     // secreto conceptual, dos nombres, hasta que se unifiquen.
-    if (!hasValidServerKey(req)) {
+    if (!hasValidServerKey(req.headers)) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
@@ -393,7 +381,7 @@ export async function GET(req: NextRequest) {
   // Listar por correo devuelve códigos de reserva y montos: solo el servidor
   // del Marketplace (que ya autentica al viajero) puede pedirlo, no cualquiera
   // que conozca un correo.
-  if (!hasValidServerKey(req)) {
+  if (!hasValidServerKey(req.headers)) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 

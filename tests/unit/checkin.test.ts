@@ -1,0 +1,92 @@
+import { beforeEach, describe, expect, it } from 'vitest';
+import { state } from './fakes/db';
+import { setAuth } from './fakes/requireRole';
+import { POST as internalPost } from '@/app/api/internal/checkin/route';
+import { POST as panelPost } from '@/app/api/checkin/route';
+
+const KEY = 'k'.repeat(40);
+const H = 3_600_000;
+function reset() {
+  const op = { isPioneer: true, firstActivatedBookingDate: null };
+  state.operators = new Map([['op-A', op]]);
+  state.events = []; state.notifications = []; state.delayReads = false;
+  const mk = (id: number, code: string, start: number, extra: any = {}) => ({
+    id, bookingCode: code, date: new Date(start), status: 'CONFIRMED', checkedInAt: null,
+    experience: { title: 'Barco', operatorId: 'op-A', operator: op }, ...extra,
+  });
+  state.bookings = [
+    mk(1, 'NG-OPEN', Date.now() + H), mk(2, 'NG-EARLY', Date.now() + 5 * H), mk(3, 'NG-LATE', Date.now() - 3 * H),
+    mk(4, 'NG-CANCEL', Date.now() + H, { status: 'CANCELLED' }),
+  ];
+}
+const req = (body: unknown, key?: string) => new Request('https://cms.test/api/internal/checkin', {
+  method: 'POST', headers: { 'content-type': 'application/json', ...(key ? { 'x-service-key': key } : {}) }, body: JSON.stringify(body),
+}) as any;
+const ok = { bookingCode: 'NG-OPEN', expectedOperatorId: 'op-A', actorUserId: 4 };
+
+beforeEach(() => { reset(); process.env.CMS_SERVICE_KEY = KEY; });
+
+describe('ruta de servicio /api/internal/checkin', () => {
+  it('sin clave configurada (o corta) la ruta no existe: 404', async () => {
+    delete process.env.CMS_SERVICE_KEY;
+    expect((await internalPost(req(ok, KEY))).status).toBe(404);
+    process.env.CMS_SERVICE_KEY = 'corta';
+    expect((await internalPost(req(ok, 'corta'))).status).toBe(404);
+  });
+  it('clave ausente o errada: 401; cuerpo inválido: 400', async () => {
+    expect((await internalPost(req(ok))).status).toBe(401);
+    expect((await internalPost(req(ok, 'x'.repeat(40)))).status).toBe(401);
+    expect((await internalPost(req({ bookingCode: 'NG-OPEN' }, KEY))).status).toBe(400);
+  });
+  it('registra el check-in con historial, aviso y activación del pionero; el segundo es idempotente', async () => {
+    const r1 = await internalPost(req(ok, KEY));
+    expect(r1.status).toBe(200);
+    expect(await r1.json()).toEqual({ ok: true, alreadyCheckedIn: false });
+    expect(state.events).toHaveLength(1);
+    expect(state.events[0]).toMatchObject({ type: 'CHECKED_IN', actorRole: 'PANEL_SERVICE', actorUserId: 4 });
+    expect(state.notifications).toEqual([{ bookingId: 1, event: 'REVIEW_REQUEST', recipientRole: 'GUEST' }]);
+    expect(state.operators.get('op-A').firstActivatedBookingDate).toBeInstanceOf(Date);
+    const r2 = await internalPost(req(ok, KEY));
+    expect(await r2.json()).toEqual({ ok: true, alreadyCheckedIn: true });
+    expect(state.events).toHaveLength(1);
+  });
+  it('otro operador: 404 (no revela que existe); cancelada: 409 cancelled; fuera de ventana: 409 window', async () => {
+    expect((await internalPost(req({ ...ok, expectedOperatorId: 'op-B' }, KEY))).status).toBe(404);
+    const c = await internalPost(req({ ...ok, bookingCode: 'NG-CANCEL' }, KEY));
+    expect(c.status).toBe(409); expect(await c.json()).toEqual({ ok: false, reason: 'cancelled' });
+    for (const code of ['NG-EARLY', 'NG-LATE']) {
+      const w = await internalPost(req({ ...ok, bookingCode: code }, KEY));
+      expect(w.status).toBe(409); expect(await w.json()).toEqual({ ok: false, reason: 'window' });
+    }
+    expect(state.events).toHaveLength(0);
+  });
+  it('carrera: dos escaneos simultáneos crean UN solo evento y UN solo aviso', async () => {
+    state.delayReads = true;
+    const [a, b] = await Promise.all([internalPost(req(ok, KEY)), internalPost(req(ok, KEY))]);
+    const bodies = [await a.json(), await b.json()];
+    expect(bodies.filter((x) => x.alreadyCheckedIn === false)).toHaveLength(1);
+    expect(state.events).toHaveLength(1);
+    expect(state.notifications).toHaveLength(1);
+  });
+});
+
+describe('ruta del panel del CMS /api/checkin (compatibilidad)', () => {
+  const panel = (code: string) => new Request('https://cms.test/api/checkin', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ bookingCode: code }) }) as any;
+  it('mismas respuestas que antes: 200, 403, 404, 409 con sus mensajes', async () => {
+    setAuth({ role: 'OPERATOR_AGENCY', userId: 4, operatorId: 'op-A' });
+    expect(await (await panelPost(panel('NG-OPEN'))).json()).toEqual({ ok: true, alreadyCheckedIn: false });
+    expect((await panelPost(panel('NG-NADA'))).status).toBe(404);
+    const early = await panelPost(panel('NG-EARLY'));
+    expect(early.status).toBe(409);
+    expect((await early.json()).error).toContain('2 horas antes');
+    const late = await panelPost(panel('NG-LATE'));
+    expect((await late.json()).error).toContain('El QR venció');
+    expect((await (await panelPost(panel('NG-CANCEL'))).json()).error).toContain('cancelada');
+    setAuth({ role: 'OPERATOR_AGENCY', userId: 5, operatorId: 'op-B' });
+    expect((await panelPost(panel('NG-EARLY'))).status).toBe(403);
+    setAuth({ role: 'OPERATOR_AGENCY', userId: 6, operatorId: null });
+    expect((await panelPost(panel('NG-EARLY'))).status).toBe(403);
+    setAuth({ role: 'SUPPORT', userId: 2, operatorId: null });
+    expect((await panelPost(panel('NG-OPEN'))).status).toBe(200);
+  });
+});
