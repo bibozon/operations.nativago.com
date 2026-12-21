@@ -25,9 +25,18 @@ const user = {
     return { count: 1 };
   },
 };
+const review = {
+  async create({ data }: any) {
+    const b = state.bookings.find((x: any) => x.id === data.bookingId);
+    if (b) b.review = { rating: data.rating, comment: data.comment, createdAt: new Date() };
+    (state.reviews ??= []).push(data);
+    return data;
+  },
+};
 const db: any = {
   booking,
   user,
+  review,
   bookingEvent: { async create({ data }: any) { state.events.push(data); } },
   operator: {
     async updateMany({ where, data }: any) {

@@ -52,5 +52,7 @@ export async function GET(
     meetingPoint: booking.experience.meetingPoint,
     meetingPointPhoto: booking.experience.meetingPointPhoto,
     operatorPhone: booking.experience.operator.phone,
+    // Si hubo check-in (asistencia confirmada): el sitio solo ofrece «avaliar» a quien vino.
+    checkedIn: booking.checkedInAt !== null,
   });
 }

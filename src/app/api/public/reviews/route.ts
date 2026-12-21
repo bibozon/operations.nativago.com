@@ -1,11 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/db';
+import { firstName } from '@/lib/names';
 
 // Endpoint público (sin auth): el cliente final usa esto desde la página de
 // calificación del MVP, identificado por su bookingCode (el mismo código
 // que ya recibe en el QR y en "mis reservas" — no es información nueva
-// expuesta). Solo se puede calificar después de check-in confirmado, y
-// solo una vez por reserva.
+// expuesta). Solo se puede calificar después de check-in confirmado (`checkedInAt`), y solo una vez por reserva.
+// Las valoraciones deciden la comisión de cada pionero en la fase 2 (≥ 4,5 conserva 10 %): quien no se presentó no
+// puede valorar. Sin login, el GET no devuelve el nombre completo del viajero: solo el primer nombre (para saludar).
 
 async function loadBookingForReview(bookingCode: string) {
   return prisma.booking.findUnique({
@@ -13,6 +15,7 @@ async function loadBookingForReview(bookingCode: string) {
     select: {
       id: true,
       status: true,
+      checkedInAt: true,
       customerName: true,
       experience: {
         select: {
@@ -41,11 +44,14 @@ export async function GET(req: NextRequest) {
   if (booking.status !== 'CONFIRMED') {
     return NextResponse.json({ error: 'not_confirmed' }, { status: 409 });
   }
+  if (!booking.checkedInAt) {
+    return NextResponse.json({ error: 'not_checked_in' }, { status: 409 });
+  }
 
   return NextResponse.json({
     experienceTitle: booking.experience.title,
     operatorName: booking.experience.operator.name,
-    guestName: booking.customerName,
+    guestName: firstName(booking.customerName),
     alreadyReviewed: Boolean(booking.review),
     rating: booking.review?.rating ?? null,
     comment: booking.review?.comment ?? null,
@@ -71,6 +77,9 @@ export async function POST(req: NextRequest) {
   }
   if (booking.status !== 'CONFIRMED') {
     return NextResponse.json({ error: 'not_confirmed' }, { status: 409 });
+  }
+  if (!booking.checkedInAt) {
+    return NextResponse.json({ error: 'not_checked_in' }, { status: 409 });
   }
   if (booking.review) {
     return NextResponse.json({ error: 'already_reviewed' }, { status: 409 });
