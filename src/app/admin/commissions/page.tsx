@@ -2,15 +2,12 @@ import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
 import prisma from '@/lib/db';
 import { verifyAuthToken, type AuthTokenPayload } from '@/lib/auth';
+import { commissionFor, goalProgress, PILOT_GOAL_BOOKINGS } from '@/lib/pilotCommission';
 
-// Comisión fija del piloto: 10% por reserva con check-in confirmado,
-// mientras se construye la meta colectiva de 100 reservas entre todos los
-// operadores pioneros (ver doc interno "modelo de negocio del piloto").
-// A partir de esa meta, la comisión por operador se revisa según su
-// valoración (>=4.5/5 mantiene 10% por 1 año; si no, sube a 15%) — ese
-// ajuste es manual y no está automatizado aquí todavía.
-const PILOT_COMMISSION_RATE = 0.10;
-const PILOT_GOAL_BOOKINGS = 100;
+// Comisión del piloto: 10% por reserva con CHECK-IN confirmado (ver src/lib/pilotCommission.ts), mientras se
+// construye la meta colectiva de 100 reservas con check-in entre todos los operadores pioneros. A partir de esa
+// meta, la comisión por operador se revisa según su valoración (>=4.5/5 mantiene 10% por 1 año; si no, sube a
+// 15%) — ese ajuste es manual y no está automatizado aquí todavía.
 
 async function getPioneerCommissions() {
   const pioneers = await prisma.operator.findMany({
@@ -23,9 +20,10 @@ async function getPioneerCommissions() {
       firstActivatedBookingDate: true,
       experiences: {
         select: {
+          // Solo reservas con check-in (antes: status CONFIRMED, que también se marca a mano → cobraba de más).
           bookings: {
-            where: { status: 'CONFIRMED' },
-            select: { amount: true },
+            where: { checkedInAt: { not: null }, status: { not: 'CANCELLED' } },
+            select: { amount: true, status: true, checkedInAt: true },
           },
         },
       },
@@ -34,10 +32,7 @@ async function getPioneerCommissions() {
   });
 
   return pioneers.map((op) => {
-    const confirmedBookings = op.experiences.flatMap((e) => e.bookings);
-    const confirmedCount = confirmedBookings.length;
-    const totalAmount = confirmedBookings.reduce((sum, b) => sum + b.amount, 0);
-    const commissionOwed = totalAmount * PILOT_COMMISSION_RATE;
+    const { checkedInCount, totalAmount, commissionOwed } = commissionFor(op.experiences.flatMap((e) => e.bookings));
 
     return {
       id: op.id,
@@ -45,7 +40,7 @@ async function getPioneerCommissions() {
       email: op.email,
       verificationStatus: op.verificationStatus,
       firstActivatedBookingDate: op.firstActivatedBookingDate,
-      confirmedCount,
+      checkedInCount,
       totalAmount,
       commissionOwed,
     };
@@ -73,9 +68,9 @@ export default async function CommissionsPage() {
 
   const rows = await getPioneerCommissions();
 
-  const totalConfirmed = rows.reduce((sum, r) => sum + r.confirmedCount, 0);
+  const totalCheckedIn = rows.reduce((sum, r) => sum + r.checkedInCount, 0);
   const totalOwed = rows.reduce((sum, r) => sum + r.commissionOwed, 0);
-  const progressPct = Math.min(100, Math.round((totalConfirmed / PILOT_GOAL_BOOKINGS) * 100));
+  const progressPct = goalProgress(totalCheckedIn).pct;
 
   return (
     <div>
@@ -94,7 +89,7 @@ export default async function CommissionsPage() {
             Meta colectiva hacia Fase 2
           </h2>
           <span className="text-sm font-semibold text-teal-700">
-            {totalConfirmed} / {PILOT_GOAL_BOOKINGS} reservas confirmadas
+            {totalCheckedIn} / {PILOT_GOAL_BOOKINGS} reservas con check-in
           </span>
         </div>
         <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-100">
@@ -118,7 +113,7 @@ export default async function CommissionsPage() {
                   Operador pionero
                 </th>
                 <th className="px-3 py-2 text-center text-xs font-semibold uppercase tracking-wide text-slate-500">
-                  Reservas confirmadas
+                  Reservas con check-in
                 </th>
                 <th className="px-3 py-2 text-right text-xs font-semibold uppercase tracking-wide text-slate-500">
                   Valor total actividades
@@ -136,7 +131,7 @@ export default async function CommissionsPage() {
                     <div className="text-xs text-slate-500">{r.email}</div>
                   </td>
                   <td className="px-3 py-2 text-center text-sm text-slate-900">
-                    {r.confirmedCount}
+                    {r.checkedInCount}
                   </td>
                   <td className="px-3 py-2 text-right text-sm text-slate-700">
                     {formatMoney(r.totalAmount)}
@@ -159,7 +154,7 @@ export default async function CommissionsPage() {
               <tfoot>
                 <tr className="border-t-2 border-slate-200 bg-slate-50 font-semibold">
                   <td className="px-3 py-2 text-sm text-slate-900">Total</td>
-                  <td className="px-3 py-2 text-center text-sm text-slate-900">{totalConfirmed}</td>
+                  <td className="px-3 py-2 text-center text-sm text-slate-900">{totalCheckedIn}</td>
                   <td className="px-3 py-2 text-right text-sm text-slate-900">
                     {formatMoney(rows.reduce((s, r) => s + r.totalAmount, 0))}
                   </td>
