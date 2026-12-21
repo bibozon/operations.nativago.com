@@ -1,0 +1,27 @@
+# Integración continua del CMS (rama de preview). En cada push y pull request: cliente de Prisma, tipos y pruebas
+# unitarias (tests/unit, sin base de datos). No migra ni toca la base, no despliega y no usa secretos.
+name: ci
+on:
+  push:
+  pull_request:
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npx prisma generate
+      - name: Tipos
+        run: npx tsc --noEmit -p tsconfig.json --incremental false
+      - name: Pruebas unitarias
+        run: npm test
