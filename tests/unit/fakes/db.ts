@@ -1,5 +1,5 @@
 // Base simulada para las pruebas unitarias: imita solo lo que usan checkin.ts, transitions.ts y bookingCode.ts.
-export const state: any = { bookings: [], events: [], notifications: [], operators: new Map(), delayReads: false };
+export const state: any = { bookings: [], events: [], notifications: [], operators: new Map(), users: [], delayReads: false };
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const booking = {
   async findUnique({ where }: any) {
@@ -16,8 +16,18 @@ const booking = {
     return { count: 1 };
   },
 };
+const user = {
+  async updateMany({ where, data }: any) {
+    await sleep(1);
+    const u = state.users.find((x: any) => x.id === where.id && x.password === where.password);
+    if (!u) return { count: 0 };
+    Object.assign(u, data);
+    return { count: 1 };
+  },
+};
 const db: any = {
   booking,
+  user,
   bookingEvent: { async create({ data }: any) { state.events.push(data); } },
   operator: {
     async updateMany({ where, data }: any) {
