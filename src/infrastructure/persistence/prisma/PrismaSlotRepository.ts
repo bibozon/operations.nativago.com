@@ -4,13 +4,15 @@ import type { SlotListItem, SlotRepository } from '@/domain/repositories/SlotRep
 export class PrismaSlotRepository implements SlotRepository {
   async findAvailableByExperience(experienceId: string): Promise<SlotListItem[]> {
     const now = new Date();
+    // Por la HORA DE INICIO, no por `date` (medianoche local del día): antes, desde las 00:00 en Brasil desaparecían
+    // todos los horarios de HOY aunque empezaran más tarde, justo lo que necesita una reserva del mismo día.
     const slots = await prisma.availabilitySlot.findMany({
       where: {
         experienceId,
-        date: { gt: now },
+        startTime: { gt: now },
         capacity: { gt: 0, lte: 50 },
       },
-      orderBy: [{ date: 'asc' }, { startTime: 'asc' }],
+      orderBy: [{ startTime: 'asc' }],
     });
 
     return slots.map((s) => ({
