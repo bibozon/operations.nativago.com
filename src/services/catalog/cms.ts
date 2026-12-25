@@ -64,6 +64,8 @@ export async function createExperience(
     categoryId: string;
     cityId: string;
     operatorId: string;
+    capacity?: number;
+    meetingPoint?: string | null;
   },
   actor: AuditActor,
 ) {
@@ -140,6 +142,7 @@ export async function updateExperience(
     operatorId: string;
     meetingPoint: string | null;
     meetingPointPhoto: string | null;
+    capacity: number;
   }>,
   actor: AuditActor,
 ) {

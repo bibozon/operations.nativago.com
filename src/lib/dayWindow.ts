@@ -20,6 +20,30 @@ function localMidnight(y: number, m: number, d: number, timeZone: string): numbe
   return t;
 }
 
+/** Instante UTC de la hora local (AAAA-MM-DD, HH:MM) en la zona; null si la fecha o la hora no existen. */
+export function localInstantIn(date: string, time: string, timeZone: string): Date | null {
+  const dm = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
+  const tm = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(time);
+  if (!dm || !tm) return null;
+  const [y, m, d] = [Number(dm[1]), Number(dm[2]), Number(dm[3])];
+  const check = new Date(Date.UTC(y, m - 1, d));
+  if (check.getUTCFullYear() !== y || check.getUTCMonth() !== m - 1 || check.getUTCDate() !== d) return null;
+  const guess = Date.UTC(y, m - 1, d, Number(tm[1]), Number(tm[2]));
+  let t = guess - offsetMs(guess, timeZone);
+  t = guess - offsetMs(t, timeZone);
+  return new Date(t);
+}
+
+/** Medianoche local (AAAA-MM-DD) en la zona; null si la fecha no existe. */
+export function localDayStartIn(date: string, timeZone: string): Date | null {
+  return localInstantIn(date, '00:00', timeZone);
+}
+
+/** Hora local (HH:MM) de un instante en la zona. */
+export function localTimeIn(instant: Date, timeZone: string): string {
+  return new Intl.DateTimeFormat('en-GB', { timeZone, hourCycle: 'h23', hour: '2-digit', minute: '2-digit' }).format(instant);
+}
+
 /** Fecha local (AAAA-MM-DD) de un instante en la zona. */
 export function localDateIn(instant: Date, timeZone: string): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(instant);

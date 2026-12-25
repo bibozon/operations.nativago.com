@@ -16,7 +16,11 @@ const booking = {
       .reduce((n: number, x: any) => n + x.guests, 0);
     return { _sum: { guests: guests || null } };
   },
-  async findMany() { return []; },
+  // Personas por día (services/catalog/operatorActivities.ts); el resto de usos esperan una lista vacía.
+  async findMany({ where }: any = {}) {
+    if (!where?.experienceId || !where?.date?.gte) return [];
+    return state.bookings.filter((x: any) => x.experienceId === where.experienceId && x.status !== 'CANCELLED' && new Date(x.date) >= where.date.gte && new Date(x.date) < where.date.lt);
+  },
   async create({ data }: any) {
     const b = { id: state.bookings.length + 1000, checkedInAt: null, ...data };
     state.bookings.push(b);
@@ -61,19 +65,42 @@ const review = {
     return data;
   },
 };
+// Actividad con ciudad, categoría y país (como los include de Prisma).
+const withRefs = (e: any) => ({
+  ...e,
+  city: (state.cities ?? []).find((c: any) => c.id === e.cityId) ?? null,
+  category: (state.categories ?? []).find((c: any) => c.id === e.categoryId) ?? null,
+  country: state.operators?.get?.(e.operatorId)?.country ?? null,
+});
 const db: any = {
   booking,
   user,
   review,
   bookingEvent: { async create({ data }: any) { state.events.push(data); } },
   experience: {
-    async findUnique({ where }: any) { return (state.experiences ?? []).find((e: any) => e.id === where.id) ?? null; },
-    async findFirst({ where }: any) { return (state.experiences ?? []).find((e: any) => e.id === where.id && e.operatorId === where.operatorId) ?? null; },
+    async findUnique({ where }: any) { const e = (state.experiences ?? []).find((x: any) => x.id === where.id); return e ? { ...e } : null; }, // copia, como Prisma
+    async findFirst({ where }: any) { const e = (state.experiences ?? []).find((x: any) => x.id === where.id && x.operatorId === where.operatorId); return e ? withRefs(e) : null; },
+    async findMany({ where }: any) { return (state.experiences ?? []).filter((e: any) => e.operatorId === where.operatorId).map(withRefs); },
+    async create({ data }: any) { const e = { id: `exp${(state.experiences ??= []).length + 1}`, capacity: 0, meetingPoint: null, meetingPointPhoto: null, createdAt: new Date(), updatedAt: null, ...data }; state.experiences.push(e); return e; },
+    async update({ where, data }: any) { const e = state.experiences.find((x: any) => x.id === where.id); Object.assign(e, data, { updatedAt: new Date() }); return e; },
   },
+  category: {
+    async findUnique({ where }: any) { return (state.categories ?? []).find((c: any) => c.id === where.id) ?? null; },
+    async findMany() { return (state.categories ?? []).map(({ id, name }: any) => ({ id, name })); },
+  },
+  experienceAuditLog: { async create({ data }: any) { (state.audit ??= []).push(data); return data; } },
   availabilitySlot: {
     async findMany({ where }: any) {
-      return (state.availabilitySlots ?? []).filter((s: any) => s.experienceId === where.experienceId && s.date >= where.date.gte && s.date < where.date.lt);
+      return (state.availabilitySlots ?? []).filter((s: any) => s.experienceId === where.experienceId && s.date >= where.date.gte && s.date < where.date.lt)
+        .sort((a: any, b: any) => a.startTime - b.startTime);
     },
+    async findFirst({ where }: any) { return (state.availabilitySlots ?? []).find((s: any) => s.id === where.id && s.experienceId === where.experienceId) ?? null; },
+    async create({ data }: any) {
+      const all = (state.availabilitySlots ??= []);
+      if (all.some((s: any) => s.experienceId === data.experienceId && +s.date === +data.date && +s.startTime === +data.startTime)) throw Object.assign(new Error('unique'), { code: 'P2002' });
+      const s = { id: `slot${all.length + 1}`, ...data }; all.push(s); return s;
+    },
+    async delete({ where }: any) { state.availabilitySlots = state.availabilitySlots.filter((s: any) => s.id !== where.id); return {}; },
   },
   capacityHold: {
     async create({ data }: any) { const h = { id: `h${(state.holds ??= []).length + 1}`, createdAt: new Date(), ...data }; state.holds.push(h); return h; },

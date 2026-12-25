@@ -1,6 +1,7 @@
 import prisma from '@/lib/db';
 import { requireAuth, isStaffOrAbove } from '@/lib/requireRole';
 import { updateExperience } from '@/services/catalog/cms';
+import { uploadPhoto } from '@/lib/photo';
 import { listCitiesByCountry } from '@/services/catalog/cities';
 import { redirect } from 'next/navigation';
 import { formatPrice } from '@/domain/entities/Money';
@@ -65,38 +66,21 @@ export default async function EditExperiencePage({ params }: EditExperiencePageP
     // "images" se omite del update (undefined) cuando no hay archivo nuevo,
     // asi que las fotos existentes se conservan — igual criterio se aplica
     // a la foto del punto de encuentro.
+    // Subida directa (antes fetch('/api/upload') desde el servidor: URL relativa y sin sesión, fallaba siempre).
+    // Aquí la foto nueva reemplaza la galería (este panel no tiene cómo quitar fotos); la galería completa está en el
+    // panel nuevo (/atividades/).
     const file = formData.get('image');
     let images: string[] | undefined = undefined;
     if (file && file instanceof File && file.size > 0) {
-      const uploadData = new FormData();
-      uploadData.append('file', file);
-      const res = await fetch('/api/upload', {
-        method: 'POST',
-        body: uploadData,
-      });
-      if (res.ok) {
-        const json = (await res.json()) as { url?: string };
-        if (json.url) {
-          images = [json.url];
-        }
-      }
+      const up = await uploadPhoto(file);
+      if (up.ok) images = [up.url];
     }
 
     const meetingPhotoFile = formData.get('meetingPointPhoto');
     let meetingPointPhoto: string | undefined = undefined;
     if (meetingPhotoFile && meetingPhotoFile instanceof File && meetingPhotoFile.size > 0) {
-      const uploadData = new FormData();
-      uploadData.append('file', meetingPhotoFile);
-      const res = await fetch('/api/upload', {
-        method: 'POST',
-        body: uploadData,
-      });
-      if (res.ok) {
-        const json = (await res.json()) as { url?: string };
-        if (json.url) {
-          meetingPointPhoto = json.url;
-        }
-      }
+      const up = await uploadPhoto(meetingPhotoFile);
+      if (up.ok) meetingPointPhoto = up.url;
     }
 
     const meetingPointRaw = (formData.get('meetingPoint') as string) ?? '';

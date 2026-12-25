@@ -1,6 +1,7 @@
 import prisma from '@/lib/db';
 import { requireOperatorContext } from '@/lib/requireRole';
 import { createExperience } from '@/services/catalog/cms';
+import { uploadPhoto } from '@/lib/photo';
 import { listCitiesByCountry } from '@/services/catalog/cities';
 import { redirect } from 'next/navigation';
 import { BackLink } from '@/components/BackLink';
@@ -35,20 +36,11 @@ export default async function NewExperiencePage() {
       throw new Error('Operator not verified');
     }
 
+    // Antes: fetch('/api/upload') desde el servidor (URL relativa y sin sesión): fallaba siempre. Ahora se sube directo.
     let images: string[] = [];
     if (file && file instanceof File && file.size > 0) {
-      const uploadData = new FormData();
-      uploadData.append('file', file);
-      const res = await fetch('/api/upload', {
-        method: 'POST',
-        body: uploadData,
-      });
-      if (res.ok) {
-        const json = (await res.json()) as { url?: string };
-        if (json.url) {
-          images = [json.url];
-        }
-      }
+      const up = await uploadPhoto(file);
+      if (up.ok) images = [up.url];
     }
 
     // createExperience valida server-side que cityId pertenezca al país

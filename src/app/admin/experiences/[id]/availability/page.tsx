@@ -2,6 +2,7 @@ import prisma from '@/lib/db';
 import { requireAuth, isStaffOrAbove } from '@/lib/requireRole';
 import { redirect } from 'next/navigation';
 import { BackLink } from '@/components/BackLink';
+import { localDateIn, localDayStartIn, localInstantIn, safeTimeZone } from '@/lib/dayWindow';
 
 interface AvailabilityPageProps {
   params: { id: string };
@@ -16,6 +17,7 @@ export default async function AvailabilityPage({ params }: AvailabilityPageProps
 
   const experience = await prisma.experience.findUnique({
     where: { id: expId },
+    include: { country: { select: { timezone: { select: { ianaName: true } } } } },
   });
 
   if (!experience) {
@@ -36,7 +38,10 @@ export default async function AvailabilityPage({ params }: AvailabilityPageProps
 
     const authInAction = await requireAuth();
 
-    const currentExp = await prisma.experience.findUnique({ where: { id: expId } });
+    const currentExp = await prisma.experience.findUnique({
+      where: { id: expId },
+      include: { country: { select: { timezone: { select: { ianaName: true } } } } },
+    });
 
     if (!currentExp) return;
 
@@ -52,10 +57,12 @@ export default async function AvailabilityPage({ params }: AvailabilityPageProps
     if (!dateStr || !capacityRaw) return;
     const capacity = Number(capacityRaw);
     if (!Number.isFinite(capacity) || capacity <= 0) return;
-    const date = new Date(dateStr);
-    date.setHours(0, 0, 0, 0);
-    const startTime = new Date(date);
-    startTime.setHours(9, 0, 0, 0); // default 09:00 local
+    // Fecha y 09:00 en la zona del PAÍS de la actividad (antes setHours en la hora del servidor, UTC en Vercel:
+    // quedaba a las 06:00 en Brasil y, de noche, en el día equivocado).
+    const tz = safeTimeZone(currentExp.country?.timezone?.ianaName);
+    const date = localDayStartIn(dateStr, tz);
+    const startTime = localInstantIn(dateStr, '09:00', tz);
+    if (!date || !startTime) return;
     await prisma.availabilitySlot.create({
       data: {
         experienceId: expId,
@@ -129,7 +136,7 @@ export default async function AvailabilityPage({ params }: AvailabilityPageProps
           {slots.map((s) => (
             <tr key={s.id} className="border-t">
               <td className="border px-2 py-1">
-                {new Date(s.date).toLocaleDateString('es-CO')}
+                {localDateIn(new Date(s.date), safeTimeZone(experience.country?.timezone?.ianaName)).split('-').reverse().join('/')}
               </td>
               <td className="border px-2 py-1 text-right">{s.capacity}</td>
               <td className="border px-2 py-1 text-center">

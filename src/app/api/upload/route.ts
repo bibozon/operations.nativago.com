@@ -1,9 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAuthUserFromRequest } from '@/lib/auth';
-import { uploadImage } from '@/lib/blob';
+import { uploadPhoto } from '@/lib/photo';
 
-const ALLOWED_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/avif'];
-const MAX_SIZE_BYTES = 5 * 1024 * 1024;
 
 export async function POST(req: NextRequest) {
   const authUser = getAuthUserFromRequest(req);
@@ -18,19 +16,9 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'No file' }, { status: 400 });
   }
 
-  if (!ALLOWED_TYPES.includes(file.type)) {
-    return NextResponse.json({ error: 'Formato no soportado. Usa JPG, PNG, WEBP o AVIF.' }, { status: 400 });
-  }
-
-  if (file.size > MAX_SIZE_BYTES) {
-    return NextResponse.json({ error: 'La imagen supera el máximo de 5MB.' }, { status: 400 });
-  }
-
-  try {
-    const url = await uploadImage(file);
-    return NextResponse.json({ url });
-  } catch (error) {
-    console.error('Blob upload failed', error);
-    return NextResponse.json({ error: 'No se pudo subir la imagen. Intenta de nuevo.' }, { status: 502 });
-  }
+  // Tipo por los primeros bytes (no por el content-type del navegador) y nombre aleatorio en Blob: src/lib/photo.ts.
+  const up = await uploadPhoto(file);
+  if (up.ok) return NextResponse.json({ url: up.url });
+  const msg = { photo_type: 'Formato no soportado. Usa JPG, PNG, WEBP o AVIF.', photo_size: 'La imagen supera el máximo de 5MB.', photo_upload: 'No se pudo subir la imagen. Intenta de nuevo.' }[up.error];
+  return NextResponse.json({ error: msg }, { status: up.error === 'photo_upload' ? 502 : 400 });
 }
