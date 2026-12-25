@@ -169,6 +169,7 @@ model Experience {
   country Country? @relation(fields: [countryId], references: [id])
   slots Slot[]
   availabilitySlots AvailabilitySlot[]
+  capacityHolds CapacityHold[]
   bookings Booking[]
   reviews Review[]
   createdAt DateTime @default(now())
@@ -215,6 +216,27 @@ model AvailabilitySlot {
   capacity     Int        @default(1)
   @@unique([experienceId, date, startTime])
   // capacity: required, integer, > 0, max 50 (enforced in backend)
+}
+
+// Bloqueo de cupo: lugares que el operador vendió POR FUERA de NativaGo (WhatsApp, otra plataforma, gestor de
+// canales). Se descuentan del cupo del día en POST /api/catalog/bookings, dentro de la misma transacción.
+// Sin datos del viajero: solo horario, lugares y una nota. Ver claude/calendario-paso2-cupos-externos.md.
+model CapacityHold {
+  id           String     @id @default(cuid())
+  experienceId String
+  experience   Experience @relation(fields: [experienceId], references: [id])
+  startsAt     DateTime
+  endsAt       DateTime
+  spots        Int
+  source       String     // MANUAL | ICAL | CHANNEL
+  externalRef  String?    // UID del evento iCal o id externo (evita duplicados al sincronizar)
+  note         String?
+  createdById  Int?
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+
+  @@unique([experienceId, source, externalRef])
+  @@index([experienceId, startsAt])
 }
 
 enum BookingStatus {

@@ -1,4 +1,6 @@
 import { enqueueNotifications, flushForBooking } from '@/services/notifications/outbox';
+import { dayUsage } from '@/services/booking/capacity';
+import { safeTimeZone } from '@/lib/dayWindow';
 import { NextRequest, NextResponse } from 'next/server';
 import { Prisma } from '@prisma/client';
 import QRCode from 'qrcode';
@@ -87,7 +89,7 @@ export async function POST(req: NextRequest) {
   const exp = await prisma.experience.findUnique({
     where: { id: experienceId },
     include: {
-      country: { include: { defaultCurrency: true } },
+      country: { include: { defaultCurrency: true, timezone: true } },
       operator: { select: { name: true, email: true, phone: true } },
       category: { select: { slug: true, depositRate: true } },
     },
@@ -146,32 +148,16 @@ export async function POST(req: NextRequest) {
       // código la leía), esa capacidad manda sobre exp.capacity; si no hay
       // slot para el día, se usa exp.capacity como antes (compatibilidad
       // con operadores que no usan cupos por día).
-      const dayStart = new Date(bookingDate);
-      dayStart.setHours(0, 0, 0, 0);
-      const dayEnd = new Date(dayStart);
-      dayEnd.setDate(dayEnd.getDate() + 1);
-
-      const daySlots = await tx.availabilitySlot.findMany({
-        where: { experienceId: exp.id, date: { gte: dayStart, lt: dayEnd } },
+      // Día LOCAL de la actividad (zona de su país), no el día UTC del servidor. Incluye los lugares bloqueados por
+      // ventas externas (CapacityHold). Ver services/booking/capacity.ts.
+      const usage = await dayUsage(tx, {
+        experienceId: exp.id,
+        at: bookingDate,
+        timeZone: safeTimeZone(exp.country?.timezone?.ianaName),
+        baseCapacity: exp.capacity,
       });
-      const dayCapacity = daySlots.length > 0
-        ? daySlots.reduce((sum, s) => sum + s.capacity, 0)
-        : exp.capacity;
-
-      if (dayCapacity > 0) {
-        const existing = await tx.booking.aggregate({
-          _sum: { guests: true },
-          where: {
-            experienceId: exp.id,
-            date: { gte: dayStart, lt: dayEnd },
-            status: { not: 'CANCELLED' },
-          },
-        });
-        const alreadyBooked = existing._sum.guests ?? 0;
-        if (alreadyBooked + safeGuests > dayCapacity) {
-          const remainingSpots = Math.max(0, dayCapacity - alreadyBooked);
-          throw new CapacityError(remainingSpots);
-        }
+      if (usage.remaining !== null && safeGuests > usage.remaining) {
+        throw new CapacityError(usage.remaining);
       }
 
       // ── Overlap check (per-traveler) ───────────────────────────────────────

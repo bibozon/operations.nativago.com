@@ -8,6 +8,20 @@ const booking = {
     return b ? { ...b, experience: b.experience } : null;
   },
   async update({ where, data }: any) { await sleep(1); const b = state.bookings.find((x: any) => x.id === where.id); Object.assign(b, data); return b; },
+  // Reservas nuevas y cupo (catalog/bookings + services/booking/capacity.ts)
+  async aggregate({ where }: any) {
+    const inRange = (d: Date) => d >= where.date.gte && d < where.date.lt;
+    const guests = state.bookings
+      .filter((x: any) => x.experienceId === where.experienceId && x.status !== 'CANCELLED' && inRange(new Date(x.date)))
+      .reduce((n: number, x: any) => n + x.guests, 0);
+    return { _sum: { guests: guests || null } };
+  },
+  async findMany() { return []; },
+  async create({ data }: any) {
+    const b = { id: state.bookings.length + 1000, checkedInAt: null, ...data };
+    state.bookings.push(b);
+    return b;
+  },
   async updateMany({ where, data }: any) {
     await sleep(1);
     const b = state.bookings.find((x: any) => x.id === where.id && x.checkedInAt === null && x.status !== 'CANCELLED');
@@ -47,6 +61,36 @@ const db: any = {
   user,
   review,
   bookingEvent: { async create({ data }: any) { state.events.push(data); } },
+  experience: {
+    async findUnique({ where }: any) { return (state.experiences ?? []).find((e: any) => e.id === where.id) ?? null; },
+    async findFirst({ where }: any) { return (state.experiences ?? []).find((e: any) => e.id === where.id && e.operatorId === where.operatorId) ?? null; },
+  },
+  availabilitySlot: {
+    async findMany({ where }: any) {
+      return (state.availabilitySlots ?? []).filter((s: any) => s.experienceId === where.experienceId && s.date >= where.date.gte && s.date < where.date.lt);
+    },
+  },
+  capacityHold: {
+    async create({ data }: any) { const h = { id: `h${(state.holds ??= []).length + 1}`, createdAt: new Date(), ...data }; state.holds.push(h); return h; },
+    async aggregate({ where }: any) {
+      const spots = (state.holds ?? [])
+        .filter((h: any) => h.experienceId === where.experienceId && h.startsAt < where.startsAt.lt && h.endsAt > where.endsAt.gt)
+        .reduce((n: number, h: any) => n + h.spots, 0);
+      return { _sum: { spots: spots || null } };
+    },
+    async findMany({ where }: any) {
+      const ops = new Map((state.experiences ?? []).map((e: any) => [e.id, e]));
+      return (state.holds ?? [])
+        .filter((h: any) => (ops.get(h.experienceId) as any)?.operatorId === where.experience.operatorId && h.startsAt < where.startsAt.lt && h.endsAt > where.endsAt.gt)
+        .map((h: any) => ({ ...h, experience: { title: (ops.get(h.experienceId) as any)?.title } }));
+    },
+    async deleteMany({ where }: any) {
+      const ops = new Map((state.experiences ?? []).map((e: any) => [e.id, e]));
+      const before = (state.holds ?? []).length;
+      state.holds = (state.holds ?? []).filter((h: any) => !(h.id === where.id && h.source === where.source && (ops.get(h.experienceId) as any)?.operatorId === where.experience.operatorId));
+      return { count: before - state.holds.length };
+    },
+  },
   // Registro de operador (services/operator/signup.ts)
   country: { async findFirst({ where }: any) { return (state.countries ?? []).find((c: any) => c.domainSlug === where.domainSlug) ?? null; } },
   city: {
