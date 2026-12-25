@@ -15,6 +15,8 @@ import {
   guestBookingCancelled,
   operatorBookingCancelled,
   guestReviewRequest,
+  guestBookingReminder,
+  guestCheckedIn,
   type BookingMailData,
   type RenderedMail,
 } from './emailTemplates';
@@ -23,12 +25,16 @@ export type OutboxEvent =
   | 'BOOKING_CREATED'
   | 'BOOKING_CONFIRMED'
   | 'BOOKING_CANCELLED'
-  | 'REVIEW_REQUEST';
+  | 'REVIEW_REQUEST'
+  | 'BOOKING_REMINDER' // ~24 h antes (lo programa el cron: services/notifications/reminders.ts)
+  | 'CHECKED_IN'; // comprobante al viajero en el momento del check-in
 export type OutboxRecipient = 'GUEST' | 'OPERATOR';
 
 export interface OutboxItem {
   event: OutboxEvent;
   recipientRole: OutboxRecipient;
+  /** No enviar antes de este instante (p. ej. la valoración, después de que termina la actividad). */
+  notBefore?: Date;
 }
 
 const MAX_ATTEMPTS = 5;
@@ -56,6 +62,7 @@ export async function enqueueNotifications(db: Db, bookingId: number, items: Out
       recipientRole: item.recipientRole,
       channel: 'EMAIL' as const,
       dedupeKey: dedupeKeyFor(bookingId, item),
+      ...(item.notBefore ? { nextAttemptAt: item.notBefore } : {}),
     })),
     skipDuplicates: true,
   });
@@ -68,7 +75,7 @@ function operatorPanelUrl(mvpBase: string | null): string {
   return `${base}/cms/admin/bookings`;
 }
 
-async function loadMailData(bookingId: number): Promise<BookingMailData | null> {
+async function loadMailData(bookingId: number): Promise<(BookingMailData & { status: string }) | null> {
   const booking = await prisma.booking.findUnique({
     where: { id: bookingId },
     include: {
@@ -102,6 +109,8 @@ async function loadMailData(bookingId: number): Promise<BookingMailData | null> 
     reviewUrl: links.reviewUrl,
     panelUrl: operatorPanelUrl(mvpBase),
     lang: langForCountry(booking.experience.country?.code),
+    checkedInAt: booking.checkedInAt,
+    status: booking.status,
   };
 }
 
@@ -120,6 +129,10 @@ function render(event: string, recipient: string, data: BookingMailData): Render
       return operatorBookingCancelled(data);
     case 'REVIEW_REQUEST:GUEST':
       return guestReviewRequest(data);
+    case 'BOOKING_REMINDER:GUEST':
+      return guestBookingReminder(data);
+    case 'CHECKED_IN:GUEST':
+      return guestCheckedIn(data);
     default:
       throw new Error(`Aviso no soportado: ${key}`);
   }
@@ -182,6 +195,16 @@ export async function processOutbox(opts: { limit?: number; bookingId?: number }
         await prisma.notificationOutbox.update({
           where: { id: row.id },
           data: { status: 'EXPIRED', lastError: 'La reserva ya no existe' },
+        });
+        result.expired++;
+        continue;
+      }
+
+      // Un recordatorio ya no sirve si la reserva se canceló o si el viajero ya hizo el check-in.
+      if (row.event === 'BOOKING_REMINDER' && (data.status === 'CANCELLED' || data.checkedInAt)) {
+        await prisma.notificationOutbox.update({
+          where: { id: row.id },
+          data: { status: 'EXPIRED', lastError: data.status === 'CANCELLED' ? 'Reserva cancelada' : 'Check-in ya hecho' },
         });
         result.expired++;
         continue;

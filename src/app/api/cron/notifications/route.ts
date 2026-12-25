@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { processOutbox } from '@/services/notifications/outbox';
+import { scheduleReminders } from '@/services/notifications/reminders';
 import { safeEqual } from '@/lib/secureCompare';
 
 // Lo invoca Vercel Cron (ver vercel.json). Vercel envía
@@ -14,6 +15,12 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
+  // Primero pone en la cola los recordatorios de las próximas 24 h; luego envía lo vencido. Si programar falla,
+  // los avisos ya en cola salen igual.
+  const reminders = await scheduleReminders().catch((error) => {
+    console.error('[cron] scheduleReminders falló:', error);
+    return { scheduled: 0 };
+  });
   const result = await processOutbox({ limit: 50 });
-  return NextResponse.json({ ok: true, ...result });
+  return NextResponse.json({ ok: true, remindersScheduled: reminders.scheduled, ...result });
 }

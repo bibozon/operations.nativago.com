@@ -44,7 +44,10 @@ describe('ruta de servicio /api/internal/checkin', () => {
     expect(await r1.json()).toEqual({ ok: true, alreadyCheckedIn: false });
     expect(state.events).toHaveLength(1);
     expect(state.events[0]).toMatchObject({ type: 'CHECKED_IN', actorRole: 'PANEL_SERVICE', actorUserId: 4 });
-    expect(state.notifications).toEqual([{ bookingId: 1, event: 'REVIEW_REQUEST', recipientRole: 'GUEST' }]);
+    // Comprobante ya; la valoración queda para después de la actividad (1 h de inicio + 60 min, sin duración en el doble).
+    expect(state.notifications.map((n: any) => n.event)).toEqual(['CHECKED_IN', 'REVIEW_REQUEST']);
+    expect(state.notifications[0].notBefore).toBeUndefined();
+    expect(state.notifications[1].notBefore.getTime()).toBeGreaterThan(Date.now() + 1.9 * H);
     expect(state.operators.get('op-A').firstActivatedBookingDate).toBeInstanceOf(Date);
     const r2 = await internalPost(req(ok, KEY));
     expect(await r2.json()).toEqual({ ok: true, alreadyCheckedIn: true });
@@ -66,7 +69,7 @@ describe('ruta de servicio /api/internal/checkin', () => {
     const bodies = [await a.json(), await b.json()];
     expect(bodies.filter((x) => x.alreadyCheckedIn === false)).toHaveLength(1);
     expect(state.events).toHaveLength(1);
-    expect(state.notifications).toHaveLength(1);
+    expect(state.notifications).toHaveLength(2);
   });
 });
 

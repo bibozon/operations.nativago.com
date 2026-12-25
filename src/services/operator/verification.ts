@@ -4,6 +4,7 @@ import type { VerificationStatus } from '@prisma/client';
 import prisma from '@/lib/db';
 import { getOperatorReviewState, type OperatorReviewState } from '@/lib/operatorStatus';
 import { generateOperatorContract } from '@/services/operator/contract';
+import { notifyOperatorVerification } from '@/services/notifications/operatorNotices';
 
 export const VERIFICATION_ACTIONS = ['approve', 'reject', 'request_info', 'suspend', 'mark_pending', 'reactivate'] as const;
 export type VerificationAction = (typeof VERIFICATION_ACTIONS)[number];
@@ -22,7 +23,7 @@ const TARGET: Record<VerificationAction, VerificationStatus> = {
   approve: 'APPROVED', reject: 'REJECTED', request_info: 'INFO_NEEDED', mark_pending: 'PENDING', suspend: 'SUSPENDED', reactivate: 'APPROVED',
 };
 
-export type VerificationResult = { ok: true; status: VerificationStatus; contractGenerated?: boolean } | { ok: false; error: 'not_found' | 'invalid_transition' };
+export type VerificationResult = { ok: true; status: VerificationStatus; contractGenerated?: boolean; emailSent?: boolean } | { ok: false; error: 'not_found' | 'invalid_transition' };
 
 export async function applyVerification(args: { operatorId: string; action: VerificationAction; notes?: string | null }): Promise<VerificationResult> {
   const op = await prisma.operator.findUnique({ where: { id: args.operatorId }, select: { id: true, verificationStatus: true } });
@@ -35,14 +36,17 @@ export async function applyVerification(args: { operatorId: string; action: Veri
     where: { id: op.id },
     data: { verificationStatus: status, ...(args.action === 'request_info' ? { reviewNotes: notes } : clearsNotes ? { reviewNotes: null } : {}) },
   });
-  if (args.action !== 'approve') return { ok: true, status };
+  // «Marcar listo para análisis» es interno: no se avisa. El resto, al correo del operador (sin bloquear la acción).
+  const notify = () => (args.action === 'mark_pending' ? Promise.resolve(undefined) : notifyOperatorVerification(op.id, args.action, args.action === 'approve' || args.action === 'reactivate' ? null : notes));
+  if (args.action !== 'approve') return { ok: true, status, emailSent: await notify() };
+  let contractGenerated = true;
   try {
     await generateOperatorContract(op.id);
-    return { ok: true, status, contractGenerated: true };
   } catch (e) {
     console.error('Failed to generate operator contract for', op.id, e);
-    return { ok: true, status, contractGenerated: false };
+    contractGenerated = false;
   }
+  return { ok: true, status, contractGenerated, emailSent: await notify() };
 }
 
 export interface OperatorForReview {

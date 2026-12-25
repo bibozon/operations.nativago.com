@@ -84,6 +84,12 @@ export async function changeBookingStatus(params: {
   return outcome;
 }
 
+/** Fin de la actividad + 1 h, entre ahora y ahora + 24 h (la cola descarta avisos de más de 48 h). */
+export function reviewSendAt(start: Date, durationMinutes: number, now: Date): Date {
+  const t = new Date(start).getTime() + (durationMinutes + 60) * 60_000;
+  return new Date(Math.min(Math.max(t, now.getTime()), now.getTime() + 24 * 3_600_000));
+}
+
 // Check-in por QR: registra la asistencia real (checkedInAt) y deja la reserva
 // CONFIRMED. Es idempotente: un segundo escaneo no duplica historial ni avisos.
 export async function recordCheckIn(params: {
@@ -96,7 +102,7 @@ export async function recordCheckIn(params: {
     async (tx: Prisma.TransactionClient): Promise<{ ok: true; alreadyCheckedIn: boolean } | { ok: false; reason: 'not_found' | 'cancelled' }> => {
       const booking = await tx.booking.findUnique({
         where: { bookingCode: params.bookingCode },
-        select: { id: true, bookingCode: true, status: true, checkedInAt: true },
+        select: { id: true, bookingCode: true, status: true, checkedInAt: true, date: true, experience: { select: { durationMinutes: true } } },
       });
       if (!booking) return { ok: false, reason: 'not_found' };
       if (booking.status === 'CANCELLED') return { ok: false, reason: 'cancelled' };
@@ -121,7 +127,11 @@ export async function recordCheckIn(params: {
           actorUserId: params.actor.userId ?? null,
         },
       });
-      await enqueueNotifications(tx, booking.id, [{ event: 'REVIEW_REQUEST', recipientRole: 'GUEST' }]);
+      // Comprobante ya; la valoración, 1 h después de que termina la actividad (antes salía al empezar).
+      await enqueueNotifications(tx, booking.id, [
+        { event: 'CHECKED_IN', recipientRole: 'GUEST' },
+        { event: 'REVIEW_REQUEST', recipientRole: 'GUEST', notBefore: reviewSendAt(booking.date, booking.experience?.durationMinutes ?? 0, new Date()) },
+      ]);
       ctx.notifyId = booking.id;
       return { ok: true, alreadyCheckedIn: false };
     },

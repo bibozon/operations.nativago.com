@@ -1,5 +1,6 @@
 import prisma from '@/lib/db';
 import { logExperienceChange, diffFields, type AuditActor } from '@/lib/auditLog';
+import { notifyActivityStatus } from '@/services/notifications/operatorNotices';
 
 export async function createCategory(data: { name: string; slug: string }) {
   return prisma.category.create({ data });
@@ -109,6 +110,9 @@ export async function setExperienceStatus(
     changes: { status: { from: existing?.status ?? null, to: status } },
     actor,
   });
+
+  // Aviso al operador cuando el soporte publica o rechaza (no cuando la propia edición la devuelve a revisión).
+  if (existing?.status !== status && (status === 'PUBLISHED' || status === 'REJECTED')) await notifyActivityStatus(id, status);
 
   return updated;
 }

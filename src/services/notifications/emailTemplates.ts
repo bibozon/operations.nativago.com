@@ -22,6 +22,8 @@ export interface BookingMailData {
   reviewUrl: string;
   panelUrl: string;
   lang: Lang;
+  /** Hora real del check-in (aviso CHECKED_IN). */
+  checkedInAt?: Date | null;
 }
 
 export function langForCountry(countryCode: string | null | undefined): Lang {
@@ -198,5 +200,93 @@ export function guestReviewRequest(d: BookingMailData): RenderedMail {
     to: d.guestEmail,
     subject: pt ? `Como foi a sua experiência? — ${d.experienceTitle}` : `Cuéntanos cómo estuvo — ${d.experienceTitle}`,
     html: layout(pt ? 'Como foi a sua experiência?' : '¿Cómo estuvo tu experiencia?', '#FA9008', body, '© 2026 NativaGo'),
+  };
+}
+
+// Recordatorio ~24 h antes — al viajero: hora, punto de encuentro, QR y pago en el destino.
+export function guestBookingReminder(d: BookingMailData): RenderedMail {
+  const pt = d.lang === 'pt';
+  const labels = pt
+    ? { exp: 'Experiência', date: 'Data', people: 'Pessoas', code: 'Código' }
+    : { exp: 'Experiencia', date: 'Fecha', people: 'Personas', code: 'Código' };
+  const meeting = d.meetingPoint
+    ? `<div style="background:#F0FDFA;border-radius:10px;padding:12px 16px;margin:0 0 16px"><p style="margin:0;font-size:12px;font-weight:700;text-transform:uppercase;color:#0F766E">${pt ? 'Ponto de encontro' : 'Punto de encuentro'}</p><p style="margin:4px 0 0">${esc(d.meetingPoint)}</p></div>`
+    : '';
+  const body = pt
+    ? `<p>Olá <strong>${esc(d.guestName)}</strong>,</p>
+       <p>Falta pouco para <strong>${esc(d.experienceTitle)}</strong>. Chegue uns minutos antes, mostre o QR da reserva no check-in e pague o valor diretamente ao operador.</p>
+       ${detailsBlock(d, labels)}${meeting}${button(d.voucherUrl, 'Abrir QR de check-in')}
+       <p style="font-size:12px;color:#64748B">Imprevisto? Fale com o operador <strong>${esc(d.operatorName)}</strong> pela página da reserva.</p>`
+    : `<p>Hola <strong>${esc(d.guestName)}</strong>,</p>
+       <p>Falta poco para <strong>${esc(d.experienceTitle)}</strong>. Llega unos minutos antes, muestra el QR de la reserva en el check-in y paga el valor directamente al operador.</p>
+       ${detailsBlock(d, labels)}${meeting}${button(d.voucherUrl, 'Abrir QR de check-in')}
+       <p style="font-size:12px;color:#64748B">¿Un imprevisto? Habla con el operador <strong>${esc(d.operatorName)}</strong> desde la página de la reserva.</p>`;
+  return {
+    to: d.guestEmail,
+    subject: pt ? `Lembrete: ${d.experienceTitle} — ${dateLabel(d)}` : `Recordatorio: ${d.experienceTitle} — ${dateLabel(d)}`,
+    html: layout(pt ? 'Sua experiência está chegando' : 'Tu experiencia se acerca', '#0EAEBC', body, '© 2026 NativaGo'),
+  };
+}
+
+// Check-in registrado — al viajero. Comprobante y alerta: si no fue él, alguien usó su código.
+export function guestCheckedIn(d: BookingMailData): RenderedMail {
+  const pt = d.lang === 'pt';
+  const at = (d.checkedInAt ?? new Date()).toLocaleTimeString(pt ? 'pt-BR' : 'es-CO', { hour: '2-digit', minute: '2-digit', timeZone: d.timeZone });
+  const body = pt
+    ? `<p>Olá <strong>${esc(d.guestName)}</strong>,</p>
+       <p>Seu check-in em <strong>${esc(d.experienceTitle)}</strong> foi registrado às <strong>${esc(at)}</strong> (reserva ${esc(d.bookingCode)}, ${d.guests} pessoa(s)). Bom passeio!</p>
+       <p style="font-size:12px;color:#64748B">Não foi você? Responda a este e-mail: alguém pode ter usado o código da sua reserva.</p>`
+    : `<p>Hola <strong>${esc(d.guestName)}</strong>,</p>
+       <p>Tu check-in en <strong>${esc(d.experienceTitle)}</strong> se registró a las <strong>${esc(at)}</strong> (reserva ${esc(d.bookingCode)}, ${d.guests} persona(s)). ¡Buen paseo!</p>
+       <p style="font-size:12px;color:#64748B">¿No fuiste tú? Responde este correo: alguien pudo usar el código de tu reserva.</p>`;
+  return {
+    to: d.guestEmail,
+    subject: pt ? `Check-in confirmado — ${d.experienceTitle}` : `Check-in confirmado — ${d.experienceTitle}`,
+    html: layout(pt ? 'Check-in confirmado' : 'Check-in confirmado', '#10B981', body, '© 2026 NativaGo'),
+  };
+}
+
+// ── Avisos al operador que no dependen de una reserva (se envían directo, sin la cola) ──────────────────────────
+export interface OperatorNoticeData { operatorName: string; email: string; lang: Lang; panelUrl: string | null }
+export type VerificationNotice = 'approve' | 'reject' | 'request_info' | 'suspend' | 'reactivate';
+
+export function operatorVerificationNotice(action: VerificationNotice, d: OperatorNoticeData & { notes: string | null }): RenderedMail {
+  const pt = d.lang === 'pt';
+  const T = {
+    approve: pt ? ['Sua conta foi aprovada', 'Conta aprovada', 'Agora você já pode criar suas atividades no painel. Cada atividade nova passa por uma revisão rápida antes de aparecer no site.', '#10B981']
+      : ['Tu cuenta fue aprobada', 'Cuenta aprobada', 'Ya puedes crear tus actividades en el panel. Cada actividad nueva pasa por una revisión rápida antes de aparecer en el sitio.', '#10B981'],
+    reactivate: pt ? ['Sua conta foi reativada', 'Conta reativada', 'Suas atividades podem voltar a receber reservas.', '#10B981']
+      : ['Tu cuenta fue reactivada', 'Cuenta reactivada', 'Tus actividades pueden volver a recibir reservas.', '#10B981'],
+    request_info: pt ? ['Precisamos de uma informação', 'Falta uma informação', 'Para concluir a análise da sua conta, precisamos do que está abaixo. Atualize no painel e responderemos logo.', '#FA9008']
+      : ['Necesitamos una información', 'Falta una información', 'Para terminar la revisión de tu cuenta necesitamos lo que está abajo. Actualízalo en el panel y te responderemos pronto.', '#FA9008'],
+    reject: pt ? ['Sua conta não foi aprovada', 'Conta não aprovada', 'Depois da análise, sua conta de operador não foi aprovada. Se quiser saber mais, responda a este e-mail.', '#EF4444']
+      : ['Tu cuenta no fue aprobada', 'Cuenta no aprobada', 'Después de la revisión, tu cuenta de operador no fue aprobada. Si quieres saber más, responde este correo.', '#EF4444'],
+    suspend: pt ? ['Sua conta foi suspensa', 'Conta suspensa', 'Sua conta de operador foi suspensa e suas atividades não recebem novas reservas. Responda a este e-mail para falar com a equipe.', '#EF4444']
+      : ['Tu cuenta fue suspendida', 'Cuenta suspendida', 'Tu cuenta de operador fue suspendida y tus actividades no reciben nuevas reservas. Responde este correo para hablar con el equipo.', '#EF4444'],
+  }[action];
+  const [subject, banner, text, color] = T as [string, string, string, string];
+  const notes = d.notes
+    ? `<div style="background:#F8FAFC;border-radius:10px;padding:12px 16px;margin:0 0 16px"><p style="margin:0;font-size:12px;font-weight:700;text-transform:uppercase;color:#94A3B8">${pt ? 'Observação da equipe' : 'Nota del equipo'}</p><p style="margin:4px 0 0">${esc(d.notes)}</p></div>`
+    : '';
+  const cta = d.panelUrl && action !== 'reject' ? button(d.panelUrl, pt ? 'Abrir o painel' : 'Abrir el panel') : '';
+  return {
+    to: d.email,
+    subject: `${subject} — NativaGo`,
+    html: layout(banner, color, `<p>${pt ? 'Olá' : 'Hola'} <strong>${esc(d.operatorName)}</strong>,</p><p>${esc(text)}</p>${notes}${cta}`, '© 2026 NativaGo'),
+  };
+}
+
+export function operatorActivityNotice(status: 'PUBLISHED' | 'REJECTED', d: OperatorNoticeData & { title: string }): RenderedMail {
+  const pt = d.lang === 'pt';
+  const published = status === 'PUBLISHED';
+  const text = published
+    ? (pt ? `A atividade «${d.title}» foi aprovada e já aparece no site para reservas.` : `La actividad «${d.title}» fue aprobada y ya aparece en el sitio para reservas.`)
+    : (pt ? `A atividade «${d.title}» não foi aprovada. Revise textos, fotos e preço no painel e salve: ela volta para análise.` : `La actividad «${d.title}» no fue aprobada. Revisa textos, fotos y precio en el panel y guarda: vuelve a revisión.`);
+  const cta = d.panelUrl ? button(d.panelUrl, pt ? 'Abrir o painel' : 'Abrir el panel') : '';
+  return {
+    to: d.email,
+    subject: published ? (pt ? `Atividade publicada — ${d.title}` : `Actividad publicada — ${d.title}`) : (pt ? `Atividade não aprovada — ${d.title}` : `Actividad no aprobada — ${d.title}`),
+    html: layout(published ? (pt ? 'Atividade publicada' : 'Actividad publicada') : (pt ? 'Atividade não aprovada' : 'Actividad no aprobada'), published ? '#10B981' : '#EF4444',
+      `<p>${pt ? 'Olá' : 'Hola'} <strong>${esc(d.operatorName)}</strong>,</p><p>${esc(text)}</p>${cta}`, '© 2026 NativaGo'),
   };
 }

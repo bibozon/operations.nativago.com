@@ -4,7 +4,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const booking = {
   async findUnique({ where }: any) {
     if (state.delayReads) await sleep(5);
-    const b = state.bookings.find((x: any) => x.bookingCode === where.bookingCode);
+    const b = state.bookings.find((x: any) => (where.id !== undefined ? x.id === where.id : x.bookingCode === where.bookingCode));
     return b ? { ...b, experience: b.experience } : null;
   },
   async update({ where, data }: any) { await sleep(1); const b = state.bookings.find((x: any) => x.id === where.id); Object.assign(b, data); return b; },
@@ -18,6 +18,11 @@ const booking = {
   },
   // Personas por día (services/catalog/operatorActivities.ts); el resto de usos esperan una lista vacía.
   async findMany({ where }: any = {}) {
+    // Recordatorios (services/notifications/reminders.ts): próximas 24 h, sin cancelar ni check-in.
+    if (where?.date?.gt && where?.date?.lte) {
+      return state.bookings.filter((x: any) => x.status !== 'CANCELLED' && !x.checkedInAt && new Date(x.date) > where.date.gt && new Date(x.date) <= where.date.lte)
+        .sort((a: any, b: any) => +new Date(a.date) - +new Date(b.date));
+    }
     if (!where?.experienceId || !where?.date?.gte) return [];
     return state.bookings.filter((x: any) => x.experienceId === where.experienceId && x.status !== 'CANCELLED' && new Date(x.date) >= where.date.gte && new Date(x.date) < where.date.lt);
   },
@@ -87,6 +92,17 @@ const db: any = {
   category: {
     async findUnique({ where }: any) { return (state.categories ?? []).find((c: any) => c.id === where.id) ?? null; },
     async findMany() { return (state.categories ?? []).map(({ id, name }: any) => ({ id, name })); },
+  },
+  // Cola real de avisos (solo avisos-cola.test.ts la usa sin el doble de outbox).
+  notificationOutbox: {
+    async createMany({ data }: any) { for (const d of data) if (!(state.outbox ??= []).some((r: any) => r.dedupeKey === d.dedupeKey)) state.outbox.push({ id: state.outbox.length + 1, status: 'PENDING', attempts: 0, nextAttemptAt: new Date(), createdAt: new Date(), ...d }); return { count: data.length }; },
+    async findMany({ where }: any) { return (state.outbox ?? []).filter((r: any) => r.status === where.status && r.nextAttemptAt <= where.nextAttemptAt.lte && (where.bookingId === undefined || r.bookingId === where.bookingId)); },
+    async updateMany({ where, data }: any) {
+      const r = (state.outbox ?? []).find((x: any) => x.id === where.id && x.status === where.status && x.nextAttemptAt <= where.nextAttemptAt.lte);
+      if (!r) return { count: 0 };
+      r.nextAttemptAt = data.nextAttemptAt; r.attempts += data.attempts?.increment ?? 0; return { count: 1 };
+    },
+    async update({ where, data }: any) { const r = state.outbox.find((x: any) => x.id === where.id); Object.assign(r, data); return r; },
   },
   experienceAuditLog: { async create({ data }: any) { (state.audit ??= []).push(data); return data; } },
   availabilitySlot: {

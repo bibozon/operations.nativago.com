@@ -48,11 +48,11 @@ describe('verificación de operadores (/api/internal/admin/operators)', () => {
   });
   it('aprobar: APPROVED, limpia la nota y genera el contrato; si el contrato falla, la aprobación queda y se avisa', async () => {
     const r = await (await actOp(req('POST', 'operators', { operatorId: 'op-pend', action: 'approve', actorUserId: 1 }))).json();
-    expect(r).toEqual({ ok: true, status: 'APPROVED', contractGenerated: true });
+    expect(r).toEqual({ ok: true, status: 'APPROVED', contractGenerated: true, emailSent: false }); // sin RESEND_API_KEY en la prueba
     expect(state.operators.get('op-pend')).toMatchObject({ verificationStatus: 'APPROVED', reviewNotes: null });
     expect(contract.calls).toEqual(['op-pend']);
     contract.fail = true;
-    expect(await (await actOp(req('POST', 'operators', { operatorId: 'op-new', action: 'approve' }))).json()).toEqual({ ok: true, status: 'APPROVED', contractGenerated: false });
+    expect(await (await actOp(req('POST', 'operators', { operatorId: 'op-new', action: 'approve' }))).json()).toEqual({ ok: true, status: 'APPROVED', contractGenerated: false, emailSent: false });
   });
   it('pedir información guarda la nota; transiciones inválidas → 409; desconocido → 404; acción rara → 400', async () => {
     await actOp(req('POST', 'operators', { operatorId: 'op-new', action: 'request_info', notes: ' Falta o Cadastur ' }));

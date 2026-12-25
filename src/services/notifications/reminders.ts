@@ -1,0 +1,25 @@
+// Recordatorio al viajero ~24 h antes de la actividad. Lo llama el cron de avisos (cada 5 min): pone en la cola un
+// BOOKING_REMINDER por reserva; la clave única (dedupeKey) garantiza un solo recordatorio aunque el cron repita.
+// No se recuerda una reserva hecha menos de 12 h antes de empezar (la confirmación acaba de llegar) ni una ya
+// cancelada o con check-in; si se cancela después, la cola descarta el aviso al enviarlo (outbox.ts).
+import prisma from '@/lib/db';
+import { enqueueNotifications } from '@/services/notifications/outbox';
+
+export const REMINDER_AHEAD_MS = 24 * 3_600_000;
+export const MIN_LEAD_MS = 12 * 3_600_000;
+
+export async function scheduleReminders(now: Date = new Date(), limit = 200): Promise<{ scheduled: number }> {
+  const bookings = await prisma.booking.findMany({
+    where: { status: { not: 'CANCELLED' }, checkedInAt: null, date: { gt: now, lte: new Date(now.getTime() + REMINDER_AHEAD_MS) } },
+    select: { id: true, date: true, createdAt: true },
+    orderBy: { date: 'asc' },
+    take: limit,
+  });
+  let scheduled = 0;
+  for (const b of bookings) {
+    if (new Date(b.date).getTime() - new Date(b.createdAt).getTime() < MIN_LEAD_MS) continue;
+    await enqueueNotifications(prisma, b.id, [{ event: 'BOOKING_REMINDER', recipientRole: 'GUEST' }]);
+    scheduled++;
+  }
+  return { scheduled };
+}
