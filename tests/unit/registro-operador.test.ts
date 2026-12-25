@@ -84,7 +84,7 @@ describe('/api/internal/operator-signup', () => {
     expect(await bcrypt.compare('senha-segura-1', user.password)).toBe(true);
     const op = state.operators.get(body.operatorId);
     expect(op).toMatchObject({ verificationStatus: 'DRAFT', type: 'FREELANCE', countryId: 'br', paymentAccount: null, licenseDocument: null });
-    expect(state.members).toEqual([{ operatorId: body.operatorId, userId: user.id, role: 'ADMIN' }]);
+    expect(state.members).toEqual([expect.objectContaining({ operatorId: body.operatorId, userId: user.id, role: 'ADMIN' })]);
     expect(state.operatorDocuments).toEqual([{ operatorId: body.operatorId, documentTypeId: 'dt1', value: 'BR-12345' }]);
   });
 

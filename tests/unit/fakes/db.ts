@@ -40,6 +40,7 @@ const user = {
     state.users.push(u);
     return u;
   },
+  async update({ where, data }: any) { const u = state.users.find((x: any) => x.id === where.id); Object.assign(u, data); return u; },
   async updateMany({ where, data }: any) {
     await sleep(1);
     const u = state.users.find((x: any) => x.id === where.id && x.password === where.password);
@@ -99,8 +100,23 @@ const db: any = {
   },
   documentType: { async findMany({ where }: any) { return (state.documentTypes ?? []).filter((d: any) => d.countryId === where.countryId); } },
   operatorDocument: { async createMany({ data }: any) { (state.operatorDocuments ??= []).push(...data); return { count: data.length }; } },
-  operatorMember: { async create({ data }: any) { (state.members ??= []).push(data); return data; } },
+  operatorMember: {
+    async create({ data }: any) { const m = { id: `m${(state.members ??= []).length + 1}`, ...data }; state.members.push(m); return m; },
+    async findUnique({ where }: any) {
+      const k = where.operatorId_userId;
+      return (state.members ?? []).find((m: any) => m.operatorId === k.operatorId && m.userId === k.userId) ?? null;
+    },
+    async update({ where, data }: any) { const m = (state.members ?? []).find((x: any) => x.id === where.id); Object.assign(m, data); return m; },
+    async delete({ where }: any) { state.members = (state.members ?? []).filter((x: any) => x.id !== where.id); return {}; },
+  },
   operator: {
+    async findUnique({ where }: any) {
+      const op = state.operators.get(where.id);
+      if (!op) return null;
+      const members = (state.members ?? []).filter((m: any) => m.operatorId === op.id)
+        .map((m: any) => ({ role: m.role, user: state.users.find((u: any) => u.id === m.userId) }));
+      return { ...op, members };
+    },
     async create({ data }: any) { const op = { id: `op${state.operators.size + 1}`, ...data }; state.operators.set(op.id, op); return op; },
     async updateMany({ where, data }: any) {
       const op = state.operators.get(where.id);
