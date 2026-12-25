@@ -32,11 +32,15 @@ const booking = {
 };
 const user = {
   async findUnique({ where }: any) {
-    return state.users.find((x: any) => (where.email ? x.email === where.email : x.id === where.id)) ?? null;
+    const u = state.users.find((x: any) => (where.email ? x.email === where.email : x.id === where.id));
+    if (!u) return null;
+    return { ...u, operator: [...(state.operators?.values?.() ?? [])].find((o: any) => o.userId === u.id) ?? null, operatorMemberships: (state.members ?? []).filter((m: any) => m.userId === u.id) };
   },
+  async findMany({ where }: any) { return state.users.filter((u: any) => where.role.in.includes(u.role)).map((u: any) => ({ createdAt: new Date('2026-12-01T00:00:00Z'), ...u })); },
+  async delete({ where }: any) { state.users = state.users.filter((u: any) => u.id !== where.id); return {}; },
   async create({ data }: any) {
     if (state.users.some((x: any) => x.email === data.email)) throw Object.assign(new Error('unique'), { code: 'P2002' });
-    const u = { id: state.users.length + 1, ...data };
+    const u = { id: state.users.length + 1, createdAt: new Date(), ...data };
     state.users.push(u);
     return u;
   },
@@ -98,7 +102,7 @@ const db: any = {
     async findUnique({ where }: any) { return (state.cities ?? []).find((c: any) => c.id === where.id) ?? null; },
     async findMany({ where }: any) { return (state.cities ?? []).filter((c: any) => c.countryId === where.countryId).map(({ id, name }: any) => ({ id, name })); },
   },
-  documentType: { async findMany({ where }: any) { return (state.documentTypes ?? []).filter((d: any) => d.countryId === where.countryId); } },
+  documentType: { async findMany(args: any = {}) { return (state.documentTypes ?? []).filter((d: any) => !args.where || d.countryId === args.where.countryId); } },
   operatorDocument: { async createMany({ data }: any) { (state.operatorDocuments ??= []).push(...data); return { count: data.length }; } },
   operatorMember: {
     async create({ data }: any) { const m = { id: `m${(state.members ??= []).length + 1}`, ...data }; state.members.push(m); return m; },
@@ -110,6 +114,11 @@ const db: any = {
     async delete({ where }: any) { state.members = (state.members ?? []).filter((x: any) => x.id !== where.id); return {}; },
   },
   operator: {
+    async update({ where, data }: any) { const op = state.operators.get(where.id); Object.assign(op, data); return op; },
+    async findMany({ where }: any) {
+      const all = [...state.operators.values()].filter((o: any) => !where?.verificationStatus || where.verificationStatus.in.includes(o.verificationStatus));
+      return all.map((o: any) => ({ documents: [], city: o.city ?? null, ...o }));
+    },
     async findUnique({ where }: any) {
       const op = state.operators.get(where.id);
       if (!op) return null;

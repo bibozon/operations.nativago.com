@@ -1,7 +1,7 @@
 import { revalidatePath } from 'next/cache';
 import prisma from '@/lib/db';
 import { requireStaffOrAbove } from '@/lib/requireRole';
-import { generateOperatorContract } from '@/services/operator/contract';
+import { applyVerification, isVerificationAction } from '@/services/operator/verification';
 import { getOperatorReviewState, REVIEW_STATE_LABEL, type OperatorReviewState } from '@/lib/operatorStatus';
 import { BackLink } from '@/components/BackLink';
 
@@ -57,43 +57,10 @@ export default async function OperatorVerificationPage() {
 
     if (!id || !action) return;
 
-    if (action === 'approve') {
-      await prisma.operator.update({
-        where: { id },
-        data: { verificationStatus: 'APPROVED', reviewNotes: null },
-      });
-      try {
-        await generateOperatorContract(id);
-      } catch (e) {
-        console.error('Failed to generate operator contract for', id, e);
-      }
-    } else if (action === 'reject') {
-      await prisma.operator.update({
-        where: { id },
-        data: { verificationStatus: 'REJECTED' },
-      });
-    } else if (action === 'request_info') {
-      const notes = ((formData.get('reviewNotes') as string) ?? '').trim();
-      await prisma.operator.update({
-        where: { id },
-        data: {
-          verificationStatus: 'INFO_NEEDED',
-          reviewNotes: notes || null,
-        },
-      });
-    } else if (action === 'suspend') {
-      await prisma.operator.update({
-        where: { id },
-        data: { verificationStatus: 'SUSPENDED' },
-      });
-    } else if (action === 'mark_pending') {
-      // Mover de DRAFT/INFO_NEEDED a PENDING cuando el operador completó sus docs
-      await prisma.operator.update({
-        where: { id },
-        data: { verificationStatus: 'PENDING', reviewNotes: null },
-      });
+    // Una sola implementación (también la usa el panel nuevo): services/operator/verification.ts.
+    if (isVerificationAction(action)) {
+      await applyVerification({ operatorId: id, action, notes: (formData.get('reviewNotes') as string) ?? null });
     }
-
     revalidatePath('/admin/operators/verification');
     // El operador puede estar mirando su propio dashboard/aceite de contrato
     // en este mismo instante — invalidar también esas rutas para que su
