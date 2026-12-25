@@ -45,7 +45,9 @@ export default async function OperatorTermsPage() {
           <p>- NativaGo é apenas plataforma de intermediação.</p>
           <p>- O operador é responsável pela execução do serviço turístico.</p>
           <p>- O operador deve possuir todas as licenças, registros (incluindo CADASTUR quando aplicável) e seguros exigidos pela legislação.</p>
-          <p>- Os pagamentos restantes (após o sinal de 15%) são feitos diretamente ao operador no dia da atividade.</p>
+          {/* Fase 1 del piloto (igual que getLiabilityText('BR')): sin sinal; 100 % al operador; 10 % por check-in. */}
+          <p>- Durante o piloto, a reserva é gratuita para o cliente e o operador recebe 100% do valor da atividade diretamente do cliente, no dia da atividade.</p>
+          <p>- O operador paga à NativaGo 10% por reserva com check-in confirmado, por fatura periódica; não há comissão quando o cliente não comparece.</p>
           <p>- NativaGo não participa da operação turística nem acompanha a execução do serviço.</p>
           <p>- A responsabilidade civil pela experiência prestada é exclusivamente do operador.</p>
         </div>

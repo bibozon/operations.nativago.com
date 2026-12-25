@@ -67,6 +67,10 @@ describe('/api/internal/operator-signup', () => {
     expect(body.categories.NATURAL.length).toBeGreaterThan(0);
     expect(body.documentTypes[0].appliesTo).toEqual({ NATURAL: true, JURIDICA: true });
     expect(body.liabilityText).toContain('autoridades brasileiras');
+    // Fase 1 del piloto: 100 % al operador en el destino y 10 % por check-in; nada del 15 %/85 % de la Fase 2.
+    expect(body.liabilityText).toContain('recebo 100% do valor da atividade diretamente do cliente');
+    expect(body.liabilityText).toContain('10% por reserva com check-in confirmado');
+    expect(body.liabilityText).not.toMatch(/15%|85%|Termos e Condições/);
   });
 
   it('POST crea usuario + operador en DRAFT + miembro ADMIN + documentos del país, con contraseña bcrypt', async () => {
