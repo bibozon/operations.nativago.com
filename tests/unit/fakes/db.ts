@@ -17,6 +17,15 @@ const booking = {
   },
 };
 const user = {
+  async findUnique({ where }: any) {
+    return state.users.find((x: any) => (where.email ? x.email === where.email : x.id === where.id)) ?? null;
+  },
+  async create({ data }: any) {
+    if (state.users.some((x: any) => x.email === data.email)) throw Object.assign(new Error('unique'), { code: 'P2002' });
+    const u = { id: state.users.length + 1, ...data };
+    state.users.push(u);
+    return u;
+  },
   async updateMany({ where, data }: any) {
     await sleep(1);
     const u = state.users.find((x: any) => x.id === where.id && x.password === where.password);
@@ -38,7 +47,17 @@ const db: any = {
   user,
   review,
   bookingEvent: { async create({ data }: any) { state.events.push(data); } },
+  // Registro de operador (services/operator/signup.ts)
+  country: { async findFirst({ where }: any) { return (state.countries ?? []).find((c: any) => c.domainSlug === where.domainSlug) ?? null; } },
+  city: {
+    async findUnique({ where }: any) { return (state.cities ?? []).find((c: any) => c.id === where.id) ?? null; },
+    async findMany({ where }: any) { return (state.cities ?? []).filter((c: any) => c.countryId === where.countryId).map(({ id, name }: any) => ({ id, name })); },
+  },
+  documentType: { async findMany({ where }: any) { return (state.documentTypes ?? []).filter((d: any) => d.countryId === where.countryId); } },
+  operatorDocument: { async createMany({ data }: any) { (state.operatorDocuments ??= []).push(...data); return { count: data.length }; } },
+  operatorMember: { async create({ data }: any) { (state.members ??= []).push(data); return data; } },
   operator: {
+    async create({ data }: any) { const op = { id: `op${state.operators.size + 1}`, ...data }; state.operators.set(op.id, op); return op; },
     async updateMany({ where, data }: any) {
       const op = state.operators.get(where.id);
       if (op && op.firstActivatedBookingDate === null) { Object.assign(op, data); return { count: 1 }; }

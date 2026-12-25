@@ -48,3 +48,6 @@ next-env.d.ts
 
 .vercel
 .env*
+
+# archivos temporales de revisión (los borra el dueño)
+_to_delete/
