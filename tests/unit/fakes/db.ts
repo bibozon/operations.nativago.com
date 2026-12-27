@@ -133,7 +133,7 @@ const db: any = {
     async findMany({ where }: any) {
       const ops = new Map((state.experiences ?? []).map((e: any) => [e.id, e]));
       return (state.holds ?? [])
-        .filter((h: any) => (ops.get(h.experienceId) as any)?.operatorId === where.experience.operatorId && h.startsAt < where.startsAt.lt && h.endsAt > where.endsAt.gt)
+        .filter((h: any) => (where.experienceId ? h.experienceId === where.experienceId : (ops.get(h.experienceId) as any)?.operatorId === where.experience.operatorId) && h.startsAt < where.startsAt.lt && h.endsAt > where.endsAt.gt)
         .map((h: any) => ({ ...h, experience: { title: (ops.get(h.experienceId) as any)?.title } }));
     },
     async deleteMany({ where }: any) {

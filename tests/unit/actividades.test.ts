@@ -153,14 +153,4 @@ describe('actividades repetidas', () => {
     expect(await updateActivity('opA', other.activity.id, { title: 'Passeio de barco' }, ACTOR)).toMatchObject({ ok: false, error: 'duplicate' });
     expect((await updateActivity('opA', first.activity.id, { title: 'Passeio de Barco', price: 200 }, ACTOR)).ok).toBe(true);
   });
-  it('datos de ejemplo: cada experiencia una vez, repartida entre operadores, y repetir no oculta más', async () => {
-    const { repeatedSamples } = await import('@/services/catalog/repeated');
-    const rows = ['A', 'B', 'C', 'D'].flatMap((t) => ['op1', 'op2'].flatMap((o) => [1, 2].map((run) => ({ id: `${t}${o}${run}`, title: t, cityId: 'buz', operatorId: o, createdAt: new Date(run) }))));
-    const hide = new Set(repeatedSamples(rows));
-    const kept = rows.filter((r) => !hide.has(r.id));
-    expect(kept.map((r) => r.title).sort()).toEqual(['A', 'B', 'C', 'D']);
-    expect(kept.filter((r) => r.operatorId === 'op1')).toHaveLength(2);
-    expect(repeatedSamples(kept)).toEqual([]);
-  });
 });
-

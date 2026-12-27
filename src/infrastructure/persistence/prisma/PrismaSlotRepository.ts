@@ -1,4 +1,5 @@
 import prisma from '@/lib/db';
+import { capacityHoldsEnabled, seatsLeft } from '@/services/booking/capacity';
 import type { SlotListItem, SlotRepository } from '@/domain/repositories/SlotRepository';
 
 export class PrismaSlotRepository implements SlotRepository {
@@ -15,12 +16,22 @@ export class PrismaSlotRepository implements SlotRepository {
       orderBy: [{ startTime: 'asc' }],
     });
 
+    if (slots.length === 0) return [];
+    // `capacity` = lugares que QUEDAN en esa salida; 0 = agotada (se envía igual: el sitio la muestra como agotada).
+    const last = new Date(+slots[slots.length - 1].startTime + 60_000);
+    const [bookings, holds] = await Promise.all([
+      prisma.booking.findMany({ where: { experienceId, date: { gte: now, lt: last }, status: { not: 'CANCELLED' } }, select: { date: true, guests: true } }),
+      capacityHoldsEnabled()
+        ? prisma.capacityHold.findMany({ where: { experienceId, startsAt: { lt: last }, endsAt: { gt: now } }, select: { startsAt: true, endsAt: true, spots: true } })
+        : [],
+    ]);
+
     return slots.map((s) => ({
       id: s.id,
       experienceId: s.experienceId,
       date: s.date.toISOString().split('T')[0],
       startTime: s.startTime.toISOString(),
-      capacity: s.capacity,
+      capacity: seatsLeft(s, bookings, holds),
     }));
   }
 }

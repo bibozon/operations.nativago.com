@@ -87,6 +87,31 @@ describe('cupo con bloqueos de ventas externas (POST /api/catalog/bookings)', ()
   });
 });
 
+describe('cada salida tiene su propio cupo (dos horarios el mismo día)', () => {
+  const EVENING = '2026-12-27T17:00:00.000Z'; // 14:00 en São Paulo
+  const day = new Date('2026-12-27T03:00:00Z');
+  beforeEach(() => {
+    state.availabilitySlots = [MORNING, EVENING].map((t, i) => ({ id: `s${i}`, experienceId: experience.id, date: day, startTime: new Date(t), capacity: 10 }));
+  });
+  it('20 lugares en el día no son 20 a las 9:00', async () => {
+    expect((await reserve(MORNING, 8)).status).toBe(201);
+    const over = await reserve(MORNING, 3);
+    expect(over.status).toBe(409);
+    expect((await over.json()).error).toContain('Quedan 2');
+    expect((await reserve(EVENING, 10)).status).toBe(201);
+    expect((await reserve(MORNING, 2)).status).toBe(201);
+  });
+  it('una venta externa de la mañana no quita lugares en la tarde', async () => {
+    state.holds.push({ id: 'h5', experienceId: experience.id, startsAt: new Date(MORNING), endsAt: new Date('2026-12-27T15:00:00Z'), spots: 9, source: 'MANUAL' });
+    expect((await reserve(MORNING, 2)).status).toBe(409);
+    expect((await reserve(EVENING, 10)).status).toBe(201);
+  });
+  it('una hora que no es de ninguna salida sigue limitada por el cupo del día', async () => {
+    expect((await reserve('2026-12-27T14:30:00.000Z', 20)).status).toBe(201);
+    expect((await reserve(MORNING, 1)).status).toBe(409);
+  });
+});
+
 describe('/api/internal/holds', () => {
   const future = new Date(Date.now() + 3 * 86_400_000).toISOString();
   it('sin clave configurada no existe (404); clave equivocada 401', async () => {

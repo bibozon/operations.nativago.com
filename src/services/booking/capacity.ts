@@ -1,4 +1,4 @@
-// Cupo de UN día local de una actividad: capacidad (AvailabilitySlot del día o Experience.capacity), reservas activas y
+// Cupo de UN día local de una actividad y de cada salida de ese día: capacidad (AvailabilitySlot del día o Experience.capacity), reservas activas y
 // lugares bloqueados por ventas externas (CapacityHold). Se llama DENTRO de la transacción Serializable de la reserva,
 // así dos reservas simultáneas y un bloqueo nuevo nunca pasan juntos el mismo último lugar.
 import type { Prisma } from '@prisma/client';
@@ -13,6 +13,26 @@ export interface DayUsage {
   held: number;
   /** null cuando no hay límite. */
   remaining: number | null;
+  /** Lo que se puede reservar a ESA hora: lo que queda en su salida, sin pasar de lo que queda en el día. null = sin límite. */
+  bookable: number | null;
+}
+
+/** Un minuto: dos horas de inicio son la misma salida si coinciden en el minuto. */
+const MINUTE = 60_000;
+export const sameDeparture = (a: Date, b: Date): boolean => Math.floor(+a / MINUTE) === Math.floor(+b / MINUTE);
+
+/**
+ * Lugares libres de cada salida. Una reserva cuenta en la salida de su misma hora; un bloqueo (venta externa), en las
+ * salidas que empiezan mientras dura. Así 24 lugares a las 9:00 y 24 a las 14:00 no se convierten en 48 a las 9:00.
+ */
+export function seatsLeft(
+  departure: { startTime: Date; capacity: number },
+  bookings: { date: Date; guests: number }[],
+  holds: { startsAt: Date; endsAt: Date; spots: number }[],
+): number {
+  const sold = bookings.reduce((n, b) => n + (sameDeparture(new Date(b.date), departure.startTime) ? b.guests : 0), 0);
+  const held = holds.reduce((n, h) => n + (h.startsAt <= departure.startTime && h.endsAt > departure.startTime ? h.spots : 0), 0);
+  return Math.max(0, departure.capacity - sold - held);
 }
 
 type Tx = Pick<Prisma.TransactionClient, 'availabilitySlot' | 'booking' | 'capacityHold'>;
@@ -31,17 +51,21 @@ export async function dayUsage(
   const { start, end } = dayWindowIn(input.at, input.timeZone);
   const daySlots = await tx.availabilitySlot.findMany({ where: { experienceId: input.experienceId, date: { gte: start, lt: end } } });
   const capacity = daySlots.length > 0 ? daySlots.reduce((sum, s) => sum + s.capacity, 0) : input.baseCapacity;
-  if (capacity <= 0) return { start, end, capacity: 0, booked: 0, held: 0, remaining: null };
+  if (capacity <= 0) return { start, end, capacity: 0, booked: 0, held: 0, remaining: null, bookable: null };
 
-  const booked = await tx.booking.aggregate({
-    _sum: { guests: true },
+  const bookings = await tx.booking.findMany({
     where: { experienceId: input.experienceId, date: { gte: start, lt: end }, status: { not: 'CANCELLED' } },
+    select: { date: true, guests: true },
   });
   // Un bloqueo cuenta en el día si se cruza con él (empieza antes del fin y termina después del inicio).
-  const held = capacityHoldsEnabled()
-    ? await tx.capacityHold.aggregate({ _sum: { spots: true }, where: { experienceId: input.experienceId, startsAt: { lt: end }, endsAt: { gt: start } } })
-    : null;
-  const b = booked._sum.guests ?? 0;
-  const h = held?._sum.spots ?? 0;
-  return { start, end, capacity, booked: b, held: h, remaining: Math.max(0, capacity - b - h) };
+  const holds = capacityHoldsEnabled()
+    ? await tx.capacityHold.findMany({ where: { experienceId: input.experienceId, startsAt: { lt: end }, endsAt: { gt: start } }, select: { startsAt: true, endsAt: true, spots: true } })
+    : [];
+  const booked = bookings.reduce((n, b) => n + b.guests, 0);
+  const held = holds.reduce((n, h) => n + h.spots, 0);
+  const remaining = Math.max(0, capacity - booked - held);
+  // Hora que no es de ninguna salida (sitio viejo, actividades sin horarios): rige solo el cupo del día, como antes.
+  const departure = daySlots.find((s) => sameDeparture(new Date(s.startTime), input.at));
+  const bookable = departure ? Math.min(remaining, seatsLeft(departure, bookings, holds)) : remaining;
+  return { start, end, capacity, booked, held, remaining, bookable };
 }

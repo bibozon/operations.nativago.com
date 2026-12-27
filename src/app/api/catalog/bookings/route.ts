@@ -156,8 +156,8 @@ export async function POST(req: NextRequest) {
         timeZone: safeTimeZone(exp.country?.timezone?.ianaName),
         baseCapacity: exp.capacity,
       });
-      if (usage.remaining !== null && safeGuests > usage.remaining) {
-        throw new CapacityError(usage.remaining);
+      if (usage.bookable !== null && safeGuests > usage.bookable) {
+        throw new CapacityError(usage.bookable);
       }
 
       // ── Overlap check (per-traveler) ───────────────────────────────────────
