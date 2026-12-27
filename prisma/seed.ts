@@ -4,8 +4,10 @@ import bcrypt from 'bcryptjs';
 const prisma = new PrismaClient();
 
 async function main() {
-  const adminEmail = 'admin@nativago.com';
-  const adminPassword = 'Admin123!';
+  const adminEmail = process.env.SEED_ADMIN_EMAIL;
+  const adminPassword = process.env.SEED_ADMIN_PASSWORD;
+  // Sin contraseñas escritas en el código: cualquiera con acceso al repositorio las conocería.
+  if (!adminEmail || !adminPassword) throw new Error('Definir SEED_ADMIN_EMAIL y SEED_ADMIN_PASSWORD (solo bases locales; en Vercel, OWNER_EMAIL)');
   const adminRole = 'SUPERADMIN';
   const adminName = 'Admin NativaGo';
   const saltRounds = 10;
@@ -22,7 +24,7 @@ async function main() {
     },
   });
 
-  console.log('✔️ Admin user ensured (admin@nativago.com / Admin123!)');
+  console.log('✔️ Admin user ensured');
 }
 
 main()

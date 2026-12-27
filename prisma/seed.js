@@ -4,6 +4,7 @@ const { PrismaClient } = require('@prisma/client');
 const prisma = new PrismaClient();
 
 async function main() {
+  if (!process.env.SEED_ADMIN_EMAIL) throw new Error('Este script BORRA el catálogo: solo para bases locales, con SEED_ADMIN_EMAIL y SEED_ADMIN_PASSWORD');
   // Clear existing data (optional for dev-only seed)
   await prisma.availabilitySlot.deleteMany();
   await prisma.experience.deleteMany();
@@ -13,8 +14,9 @@ async function main() {
 
   // --- Ensure default admin user exists ---
   const bcrypt = require('bcryptjs');
-  const adminEmail = 'admin@nativago.com';
-  const adminPassword = 'nativago123';
+  const adminEmail = process.env.SEED_ADMIN_EMAIL;
+  const adminPassword = process.env.SEED_ADMIN_PASSWORD;
+  if (!adminEmail || !adminPassword) throw new Error('Definir SEED_ADMIN_EMAIL y SEED_ADMIN_PASSWORD (solo bases locales)');
   const adminRole = 'SUPERADMIN';
   const saltRounds = 10;
   const hashedPassword = await bcrypt.hash(adminPassword, saltRounds);

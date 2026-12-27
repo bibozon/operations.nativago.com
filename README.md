@@ -116,8 +116,8 @@ When a user books N participants, the slot's remaining capacity is reduced accor
 
 **Super Admin:**
 
-- Email: admin@nativago.com
-- Password: nativago123
+- Email: el de `SEED_ADMIN_EMAIL`
+- Password: la que definas en `SEED_ADMIN_PASSWORD` (base local). En Vercel, el primer superadmin se crea con `OWNER_EMAIL` y «Esqueci minha senha».
 - Role: SUPERADMIN
 
 **Operator Agency:**

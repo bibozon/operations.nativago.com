@@ -241,14 +241,6 @@ export default async function OperatorDashboardPage() {
                   <span>→</span> Leer contrato de operadores
                 </Link>
               </li>
-              <li>
-                <a
-                  href="mailto:operadores@nativago.com"
-                  className="flex items-center gap-2 rounded-lg border border-slate-100 px-3 py-2 text-sm text-slate-700 hover:bg-slate-50"
-                >
-                  <span>→</span> Contactar al equipo NativaGo
-                </a>
-              </li>
             </ul>
           </div>
         </div>
