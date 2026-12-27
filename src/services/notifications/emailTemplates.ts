@@ -168,12 +168,15 @@ export function guestBookingConfirmed(d: BookingMailData): RenderedMail {
   };
 }
 
+/** Motivo de la cancelación, resaltado. */
+function reasonBox(d: BookingMailData): string {
+  return d.reason ? `<div style="background:#F8FAFC;border-radius:10px;padding:12px 16px;margin:0 0 16px"><p style="margin:0;font-size:12px;font-weight:700;text-transform:uppercase;color:#94A3B8">Motivo</p><p style="margin:4px 0 0">${esc(d.reason)}</p></div>` : '';
+}
+
 // Reserva cancelada — al viajero.
 export function guestBookingCancelled(d: BookingMailData): RenderedMail {
   const pt = d.lang === 'pt';
-  const reason = d.reason
-    ? `<div style="background:#F8FAFC;border-radius:10px;padding:12px 16px;margin:0 0 16px"><p style="margin:0;font-size:12px;font-weight:700;text-transform:uppercase;color:#94A3B8">${pt ? 'Motivo' : 'Motivo'}</p><p style="margin:4px 0 0">${esc(d.reason)}</p></div>`
-    : '';
+  const reason = reasonBox(d);
   const body = pt
     ? `<p>Olá <strong>${esc(d.guestName)}</strong>,</p>
        <p>A sua reserva de <strong>${esc(d.experienceTitle)}</strong> para ${esc(dateLabel(d))} foi cancelada. Nada foi cobrado.</p>${reason}
@@ -196,9 +199,9 @@ export function operatorBookingCancelled(d: BookingMailData): RenderedMail {
     : { exp: 'Experiencia', date: 'Fecha', people: 'Personas', code: 'Código' };
   const body = pt
     ? `<p>Olá <strong>${esc(d.operatorName)}</strong>,</p>
-       <p>A reserva de <strong>${esc(d.guestName)}</strong> foi cancelada. O cupo volta a ficar disponível.</p>${detailsBlock(d, labels)}`
+       <p>A reserva de <strong>${esc(d.guestName)}</strong> foi cancelada. O cupo volta a ficar disponível.</p>${reasonBox(d)}${detailsBlock(d, labels)}`
     : `<p>Hola <strong>${esc(d.operatorName)}</strong>,</p>
-       <p>La reserva de <strong>${esc(d.guestName)}</strong> fue cancelada. El cupo vuelve a estar disponible.</p>${detailsBlock(d, labels)}`;
+       <p>La reserva de <strong>${esc(d.guestName)}</strong> fue cancelada. El cupo vuelve a estar disponible.</p>${reasonBox(d)}${detailsBlock(d, labels)}`;
   return {
     to: d.operatorEmail,
     subject: pt ? `Reserva cancelada — ${d.experienceTitle}` : `Reserva cancelada — ${d.experienceTitle}`,

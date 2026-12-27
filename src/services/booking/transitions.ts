@@ -5,6 +5,7 @@
 import type { BookingStatus, Prisma } from '@prisma/client';
 import prisma from '@/lib/db';
 import { arrivedOf, clampArrived } from '@/lib/arrivals';
+import { cancelledByOf } from './cancelReasons';
 import { enqueueNotifications, flushForBooking, type OutboxItem } from '@/services/notifications/outbox';
 
 export interface Actor {
@@ -54,6 +55,8 @@ export async function changeBookingStatus(params: {
   to: BookingStatus;
   actor: Actor;
   reason?: string | null;
+  /** Motivo de la lista cerrada (cancelReasons.ts), al cancelar. */
+  cancelCode?: string | null;
   /** Si el check-in llega antes, no se cambia nada (la persona ya vino). */
   onlyWithoutCheckIn?: boolean;
 }): Promise<ChangeResult> {
@@ -73,7 +76,7 @@ export async function changeBookingStatus(params: {
     // Condicionada al estado leído: si otro cambio (o el check-in) llega a la vez, solo uno gana.
     const updated = await tx.booking.updateMany({
       where: { id: booking.id, status: booking.status, ...(params.onlyWithoutCheckIn ? { checkedInAt: null } : {}) },
-      data: { status: to, ...(to === 'CANCELLED' ? { cancelReason: reason } : {}) },
+      data: { status: to, ...(to === 'CANCELLED' ? { cancelReason: reason, cancelCode: params.cancelCode ?? null, cancelledBy: cancelledByOf(actor.role), cancelledAt: new Date() } : {}) },
     });
     if (updated.count === 0) return { ok: false, reason: 'invalid_transition' };
     await tx.bookingEvent.create({

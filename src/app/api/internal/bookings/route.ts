@@ -6,7 +6,7 @@ import { decideBooking } from '@/services/booking/operatorDecision';
 // El panel ya comprobó la sesión y el permiso (`booking.changeStatus`); el CMS comprueba que la reserva sea de ese
 // operador, aplica la regla y es el único que escribe. Clave: `x-service-key` = CMS_SERVICE_KEY, la misma del check-in
 // (mismo servicio que llama). Sin la variable la ruta no existe (404).
-//   POST { bookingCode, expectedOperatorId, actorUserId, action: 'confirm' | 'cancel', reason? }
+//   POST { bookingCode, expectedOperatorId, actorUserId, action: 'confirm' | 'cancel', cancelCode?, reason? }
 
 export const runtime = 'nodejs';
 const MIN_KEY_LENGTH = 32;
@@ -25,7 +25,7 @@ export async function POST(req: NextRequest) {
   if (!bookingCode || !expectedOperatorId || !Number.isInteger(body?.actorUserId) || (action !== 'confirm' && action !== 'cancel')) {
     return reply(400, { ok: false, reason: 'invalid' });
   }
-  const r = await decideBooking({ bookingCode, expectedOperatorId, action, reason: text('reason'), actorUserId: body!.actorUserId as number });
+  const r = await decideBooking({ bookingCode, expectedOperatorId, action, cancelCode: text('cancelCode'), reason: text('reason'), actorUserId: body!.actorUserId as number });
   if (r.ok) return reply(200, r);
   return reply(r.reason === 'not_found' ? 404 : r.reason === 'reason_required' ? 400 : 409, r);
 }

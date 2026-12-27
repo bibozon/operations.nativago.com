@@ -4,10 +4,12 @@ import { state } from './fakes/db';
 import { setAuth } from './fakes/requireRole';
 import { POST as decide } from '@/app/api/internal/bookings/route';
 import { POST as book } from '@/app/api/catalog/bookings/route';
+import { POST as guestCancel } from '@/app/api/catalog/bookings/[code]/cancel/route';
 import { POST as checkIn } from '@/app/api/internal/checkin/route';
+import { GUEST_REASONS, OPERATOR_REASONS } from '@/services/booking/cancelReasons';
 import { mayDecideBooking } from '@/services/booking/operatorDecision';
 import { initialStatus } from '@/services/booking/transitions';
-import { guestBookingConfirmed, operatorNewBooking, type BookingMailData } from '@/services/notifications/emailTemplates';
+import { guestBookingConfirmed, operatorBookingCancelled, operatorNewBooking, type BookingMailData } from '@/services/notifications/emailTemplates';
 
 const KEY = 'k'.repeat(40);
 const H = 3_600_000;
@@ -48,6 +50,34 @@ describe('confirmar o cancelar (/api/internal/bookings)', () => {
     state.notifications = []; at('NG-NEW').status = 'CONFIRMED';
     await post({ ...base, actorUserId: 1, bookingCode: 'NG-NEW', action: 'cancel', reason: 'Mar agitado' });
     expect(state.notifications.map((n: any) => n.recipientRole)).toEqual(['GUEST', 'OPERATOR']);
+  });
+  it('motivo de la lista: queda el código, quién y cuándo; el texto sale en el idioma del país', async () => {
+    at('NG-NEW').experience.country = { code: 'BR' };
+    const cancel = (extra: object) => post({ ...base, bookingCode: 'NG-NEW', action: 'cancel', ...extra });
+    // «Autoridade» y «outro» piden decir cuál; un código inventado no pasa.
+    for (const extra of [{ cancelCode: 'authority' }, { cancelCode: 'other', reason: 'a' }, { cancelCode: 'porque_sim', reason: 'Mar agitado' }]) expect((await cancel(extra)).status).toBe(400);
+    expect((await cancel({ cancelCode: 'weather', reason: ' Vento  forte ' })).status).toBe(200);
+    expect(at('NG-NEW')).toMatchObject({ cancelCode: 'weather', cancelReason: 'Mau tempo ou mar agitado: Vento forte', cancelledBy: 'OPERATOR' });
+    expect(at('NG-NEW').cancelledAt).toBeInstanceOf(Date);
+  });
+  it('«no cumple los requisitos» descarta el texto: ahí podría ir un dato de salud', async () => {
+    await post({ ...base, bookingCode: 'NG-NEW', action: 'cancel', cancelCode: 'traveler_unfit', reason: 'tem asma' });
+    expect(JSON.stringify([at('NG-NEW'), state.events])).not.toContain('asma');
+    expect(at('NG-NEW').cancelReason).toBe('El viajero no cumple los requisitos de la actividad');
+    expect(JSON.stringify([OPERATOR_REASONS, GUEST_REASONS])).not.toMatch(/sa[uú]d|doen/i);
+  });
+  it('el viajero cancela con o sin motivo; el operador lo recibe', async () => {
+    Object.assign(at('NG-NEW'), { customerEmail: 'ana@x.com' });
+    const go = (body: object) => guestCancel(new NextRequest('http://cms.test/x', { method: 'POST', body: JSON.stringify({ email: 'ana@x.com', ...body }) }), { params: Promise.resolve({ code: 'NG-NEW' }) });
+    expect((await go({ reasonCode: 'plans', reason: 'texto libre que se ignora' })).status).toBe(200);
+    expect(at('NG-NEW')).toMatchObject({ status: 'CANCELLED', cancelCode: 'plans', cancelReason: 'Cambio de planes', cancelledBy: 'GUEST' });
+    expect(state.notifications.map((n: any) => n.recipientRole)).toEqual(['GUEST', 'OPERATOR']);
+    at('NG-NEW').status = 'CONFIRMED';
+    expect((await go({ reasonCode: 'inventado' })).status).toBe(200);
+    expect(at('NG-NEW')).toMatchObject({ cancelCode: null, cancelReason: null, cancelledBy: 'GUEST' });
+    const mail = { bookingCode: 'NG-1', experienceTitle: 'Escuna', guestName: 'Ana', guestEmail: 'a@x.com', guests: 2, date: new Date(), timeZone: 'America/Sao_Paulo', operatorName: 'Mar', operatorEmail: 'o@x.com', meetingPoint: null, reason: 'Mudança de planos', voucherUrl: 'https://s', reviewUrl: 'https://s', panelUrl: 'https://p', lang: 'pt' } as BookingMailData;
+    expect(operatorBookingCancelled(mail).html).toContain('Mudança de planos');
+    expect(operatorBookingCancelled({ ...mail, reason: null }).html).not.toContain('Motivo');
   });
   it('no toca lo ajeno, lo pasado, lo cancelado ni a quien ya hizo check-in', async () => {
     const go = async (bookingCode: string, action: string, extra = {}) => { const r = await post({ ...base, bookingCode, action, reason: 'Mar agitado', ...extra }); return [r.status, (await r.json()).reason]; };

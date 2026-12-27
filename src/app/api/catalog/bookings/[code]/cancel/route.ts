@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/db';
+import { guestReason } from '@/services/booking/cancelReasons';
 import { changeBookingStatus } from '@/services/booking/transitions';
+import { langForCountry } from '@/services/notifications/emailTemplates';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -18,7 +20,7 @@ export async function POST(
     return NextResponse.json({ error: 'email inválido' }, { status: 400 });
   }
 
-  const booking = await prisma.booking.findUnique({ where: { bookingCode: code } });
+  const booking = await prisma.booking.findUnique({ where: { bookingCode: code }, include: { experience: { select: { country: { select: { code: true } } } } } });
 
   if (!booking || booking.customerEmail !== email) {
     return NextResponse.json({ error: 'Reserva no encontrada' }, { status: 404 });
@@ -35,11 +37,14 @@ export async function POST(
     );
   }
 
+  // Opcional y de una lista: nunca se le pide al viajero que explique (ni que cuente nada de su salud).
+  const why = guestReason(body?.reasonCode, langForCountry(booking.experience.country?.code));
   const result = await changeBookingStatus({
     bookingCode: code,
     to: 'CANCELLED',
     actor: { role: 'CUSTOMER' },
-    reason: typeof body?.reason === 'string' ? body.reason : null,
+    reason: why?.text ?? null,
+    cancelCode: why?.code ?? null,
   });
   if (!result.ok) {
     return NextResponse.json({ error: 'No se pudo cancelar la reserva' }, { status: 409 });
