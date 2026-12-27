@@ -29,6 +29,10 @@ export interface BookingMailData {
   confirmed?: boolean;
   /** Hora real del check-in (aviso CHECKED_IN). */
   checkedInAt?: Date | null;
+  /** Personas que llegaron y lo que se cobra por ellas (comprobante del check-in). */
+  arrived?: number;
+  amountDue?: number;
+  currency?: string | null;
 }
 
 export function langForCountry(countryCode: string | null | undefined): Lang {
@@ -245,16 +249,23 @@ export function guestBookingReminder(d: BookingMailData): RenderedMail {
 }
 
 // Check-in registrado — al viajero. Comprobante y alerta: si no fue él, alguien usó su código.
+// Dice cuántas personas y cuánto: si el número no es el real, el viajero lo nota y avisa.
 export function guestCheckedIn(d: BookingMailData): RenderedMail {
   const pt = d.lang === 'pt';
+  const n = d.arrived ?? d.guests;
+  const people = `${n < d.guests ? `${n} de ${d.guests}` : n} ${pt ? (d.guests === 1 ? 'pessoa' : 'pessoas') : (d.guests === 1 ? 'persona' : 'personas')}`;
+  const due = d.currency && d.amountDue !== undefined ? new Intl.NumberFormat(pt ? 'pt-BR' : 'es-CO', { style: 'currency', currency: d.currency }).format(d.amountDue) : null;
+  const receipt = `<p style="margin:0 0 16px;background:#F8FAFC;border-radius:10px;padding:12px 16px"><strong>${pt ? 'Vieram' : 'Llegaron'}:</strong> ${people}${due ? `<br /><strong>${pt ? 'Valor a pagar ao operador' : 'Valor a pagar al operador'}:</strong> ${esc(due)}` : ''}</p>`;
   const at = (d.checkedInAt ?? new Date()).toLocaleTimeString(pt ? 'pt-BR' : 'es-CO', { hour: '2-digit', minute: '2-digit', timeZone: d.timeZone });
   const body = pt
     ? `<p>Olá <strong>${esc(d.guestName)}</strong>,</p>
-       <p>Seu check-in em <strong>${esc(d.experienceTitle)}</strong> foi registrado às <strong>${esc(at)}</strong> (reserva ${esc(d.bookingCode)}, ${d.guests} pessoa(s)). Bom passeio!</p>
-       <p style="font-size:12px;color:#64748B">Não foi você? Responda a este e-mail: alguém pode ter usado o código da sua reserva.</p>`
+       <p>Seu check-in em <strong>${esc(d.experienceTitle)}</strong> foi registrado às <strong>${esc(at)}</strong> (reserva ${esc(d.bookingCode)}). Bom passeio!</p>
+       ${receipt}
+       <p style="font-size:12px;color:#64748B">O número de pessoas ou o valor não está certo? Não foi você? Responda a este e-mail.</p>`
     : `<p>Hola <strong>${esc(d.guestName)}</strong>,</p>
-       <p>Tu check-in en <strong>${esc(d.experienceTitle)}</strong> se registró a las <strong>${esc(at)}</strong> (reserva ${esc(d.bookingCode)}, ${d.guests} persona(s)). ¡Buen paseo!</p>
-       <p style="font-size:12px;color:#64748B">¿No fuiste tú? Responde este correo: alguien pudo usar el código de tu reserva.</p>`;
+       <p>Tu check-in en <strong>${esc(d.experienceTitle)}</strong> se registró a las <strong>${esc(at)}</strong> (reserva ${esc(d.bookingCode)}). ¡Buen paseo!</p>
+       ${receipt}
+       <p style="font-size:12px;color:#64748B">¿El número de personas o el valor no es correcto? ¿No fuiste tú? Responde este correo.</p>`;
   return {
     to: d.guestEmail,
     subject: pt ? `Check-in confirmado — ${d.experienceTitle}` : `Check-in confirmado — ${d.experienceTitle}`,

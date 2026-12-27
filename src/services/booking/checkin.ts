@@ -7,7 +7,7 @@ import { recordCheckIn, type Actor } from './transitions';
 import { CHECKIN_EARLY_MS, CHECKIN_LATE_MS, scanTime } from './window';
 
 export type PerformCheckInResult =
-  | { ok: true; alreadyCheckedIn: boolean; title: string }
+  | { ok: true; alreadyCheckedIn: boolean; title: string; arrived: number; guests: number }
   | { ok: false; reason: 'not_found' | 'cancelled' | 'too_early' | 'expired' | 'other_operator' };
 
 export async function performCheckIn(params: {
@@ -18,6 +18,8 @@ export async function performCheckIn(params: {
   now?: number;
   /** Escaneo hecho sin señal: cuándo se leyó el QR (ms). */
   scannedAt?: number | null;
+  /** Cuántas personas del grupo llegaron; sin número, todas. */
+  arrived?: number | null;
 }): Promise<PerformCheckInResult> {
   const received = params.now ?? Date.now();
   const now = scanTime(params.scannedAt, received);
@@ -42,7 +44,7 @@ export async function performCheckIn(params: {
   if (now < booking.date.getTime() - CHECKIN_EARLY_MS) return { ok: false, reason: 'too_early' };
   if (now > booking.date.getTime() + CHECKIN_LATE_MS) return { ok: false, reason: 'expired' };
 
-  const checkIn = await recordCheckIn({ bookingCode: params.bookingCode, actor: params.actor, at: new Date(now), offline: now !== received });
+  const checkIn = await recordCheckIn({ bookingCode: params.bookingCode, actor: params.actor, arrived: params.arrived, at: new Date(now), offline: now !== received });
   if (!checkIn.ok) return { ok: false, reason: checkIn.reason };
 
   // Primera reserva con check-in confirmado de un operador pionero: queda registrada como
@@ -56,5 +58,5 @@ export async function performCheckIn(params: {
     });
   }
 
-  return { ok: true, alreadyCheckedIn: checkIn.alreadyCheckedIn, title: booking.experience.title };
+  return { ok: true, alreadyCheckedIn: checkIn.alreadyCheckedIn, title: booking.experience.title, arrived: checkIn.arrived, guests: checkIn.guests };
 }

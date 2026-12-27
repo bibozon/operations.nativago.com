@@ -45,6 +45,10 @@ describe('plantillas', () => {
     expect(m.html).toContain('09:05');
     expect(m.html).toContain('Não foi você?');
     expect(T.guestCheckedIn({ ...DATA, lang: 'es' }).html).toContain('¿No fuiste tú?');
+    // Grupo incompleto: el viajero ve cuántos y cuánto, para que nadie anote menos (ni cobre más) sin que se note.
+    const some = T.guestCheckedIn({ ...DATA, guests: 5, arrived: 4, amountDue: 720, currency: 'BRL' }).html.replace(/\u00a0/g, ' ');
+    expect(some).toContain('4 de 5 pessoas');
+    expect(some).toContain('R$ 720,00');
   });
   it('cuenta del operador: nota escapada; rechazo sin botón al panel', () => {
     const info = T.operatorVerificationNotice('request_info', { operatorName: 'Mar Azul', email: 'op@x.com', lang: 'pt', panelUrl: 'https://p.test/', notes: 'Envie o <Cadastur>' });

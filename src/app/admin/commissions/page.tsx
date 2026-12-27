@@ -23,7 +23,7 @@ async function getPioneerCommissions() {
           // Solo reservas con check-in (antes: status CONFIRMED, que también se marca a mano → cobraba de más).
           bookings: {
             where: { checkedInAt: { not: null }, status: { not: 'CANCELLED' } },
-            select: { amount: true, status: true, checkedInAt: true },
+            select: { amount: true, guests: true, guestsArrived: true, status: true, checkedInAt: true },
           },
         },
       },

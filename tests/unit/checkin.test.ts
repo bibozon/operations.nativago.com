@@ -12,7 +12,7 @@ function reset() {
   state.operators = new Map([['op-A', op]]);
   state.events = []; state.notifications = []; state.delayReads = false;
   const mk = (id: number, code: string, start: number, extra: any = {}) => ({
-    id, bookingCode: code, date: new Date(start), status: 'CONFIRMED', checkedInAt: null,
+    id, bookingCode: code, date: new Date(start), status: 'CONFIRMED', checkedInAt: null, guests: 5,
     experience: { title: 'Barco', operatorId: 'op-A', operator: op }, ...extra,
   });
   state.bookings = [
@@ -42,7 +42,7 @@ describe('ruta de servicio /api/internal/checkin', () => {
   it('registra el check-in con historial, aviso y activación del pionero; el segundo es idempotente', async () => {
     const r1 = await internalPost(req(ok, KEY));
     expect(r1.status).toBe(200);
-    expect(await r1.json()).toEqual({ ok: true, alreadyCheckedIn: false });
+    expect(await r1.json()).toEqual({ ok: true, alreadyCheckedIn: false, arrived: 5, guests: 5 });
     expect(state.events).toHaveLength(1);
     expect(state.events[0]).toMatchObject({ type: 'CHECKED_IN', actorRole: 'PANEL_SERVICE', actorUserId: 4 });
     // Comprobante ya; la valoración queda para después de la actividad (1 h de inicio + 60 min, sin duración en el doble).
@@ -51,8 +51,31 @@ describe('ruta de servicio /api/internal/checkin', () => {
     expect(state.notifications[1].notBefore.getTime()).toBeGreaterThan(Date.now() + 1.9 * H);
     expect(state.operators.get('op-A').firstActivatedBookingDate).toBeInstanceOf(Date);
     const r2 = await internalPost(req(ok, KEY));
-    expect(await r2.json()).toEqual({ ok: true, alreadyCheckedIn: true });
+    expect(await r2.json()).toEqual({ ok: true, alreadyCheckedIn: true, arrived: 5, guests: 5 });
     expect(state.events).toHaveLength(1);
+  });
+  it('grupo: llegan 4 de 5 y después el quinto; el número sube, nunca baja ni pasa de lo reservado', async () => {
+    const scan = async (arrived?: number) => (await internalPost(req({ ...ok, arrived }, KEY))).json();
+    expect(await scan(4)).toEqual({ ok: true, alreadyCheckedIn: false, arrived: 4, guests: 5 });
+    expect(state.events[0].reason).toBe('Llegaron 4 de 5');
+    expect(await scan(4)).toMatchObject({ alreadyCheckedIn: true, arrived: 4 });
+    expect(await scan(2)).toMatchObject({ alreadyCheckedIn: true, arrived: 4 });
+    expect(await scan()).toMatchObject({ alreadyCheckedIn: true, arrived: 4 }); // releer sin número no suma a nadie
+    expect(await scan(9)).toMatchObject({ alreadyCheckedIn: false, arrived: 5 });
+    expect(state.bookings[0].guestsArrived).toBe(5);
+    expect(state.events.map((e: any) => e.reason)).toEqual(['Llegaron 4 de 5', 'Llegaron 5 de 5 (antes 4)']);
+    // Comprobante nuevo con el número corregido; la valoración se pide una sola vez.
+    expect(state.notifications.map((n: any) => n.event)).toEqual(['CHECKED_IN', 'REVIEW_REQUEST', 'CHECKED_IN']);
+  });
+  it('dos operarios a la vez con números distintos: queda el mayor', async () => {
+    state.delayReads = true;
+    await Promise.all([4, 5].map((arrived) => internalPost(req({ ...ok, arrived }, KEY))));
+    expect(state.bookings[0].guestsArrived).toBe(5);
+    expect(state.notifications.filter((n: any) => n.event === 'REVIEW_REQUEST')).toHaveLength(1);
+  });
+  it('un check-in anterior, sin número, cuenta como todo el grupo', async () => {
+    Object.assign(state.bookings[0], { checkedInAt: new Date(), guestsArrived: null });
+    expect(await (await internalPost(req({ ...ok, arrived: 3 }, KEY))).json()).toMatchObject({ alreadyCheckedIn: true, arrived: 5 });
   });
   it('otro operador: 404 (no revela que existe); cancelada: 409 cancelled; fuera de ventana: 409 window', async () => {
     expect((await internalPost(req({ ...ok, expectedOperatorId: 'op-B' }, KEY))).status).toBe(404);

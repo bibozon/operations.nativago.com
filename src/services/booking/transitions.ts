@@ -4,6 +4,7 @@
 
 import type { BookingStatus, Prisma } from '@prisma/client';
 import prisma from '@/lib/db';
+import { arrivedOf, clampArrived } from '@/lib/arrivals';
 import { enqueueNotifications, flushForBooking, type OutboxItem } from '@/services/notifications/outbox';
 
 export interface Actor {
@@ -102,56 +103,83 @@ export function reviewSendAt(start: Date, durationMinutes: number, now: Date): D
   return new Date(Math.min(Math.max(t, now.getTime()), now.getTime() + 24 * 3_600_000));
 }
 
-// Check-in por QR: registra la asistencia real (checkedInAt) y deja la reserva
-// CONFIRMED. Es idempotente: un segundo escaneo no duplica historial ni avisos.
+export type RecordCheckInResult =
+  | { ok: true; alreadyCheckedIn: boolean; arrived: number; guests: number }
+  | { ok: false; reason: 'not_found' | 'cancelled' };
+
+// Check-in por QR: registra la asistencia real (checkedInAt) y cuántas personas llegaron, y deja la reserva CONFIRMED.
+// Es idempotente: un segundo escaneo no duplica historial ni avisos. Si llega alguien más del grupo, el número sube
+// (nunca baja: un escaneo guardado sin señal puede entrar tarde y no debe borrar a nadie).
 export async function recordCheckIn(params: {
   bookingCode: string;
   actor: Actor;
   /** Cuándo se leyó el QR; sin señal es antes de que llegue aquí. */
   at?: Date;
   offline?: boolean;
-}): Promise<{ ok: true; alreadyCheckedIn: boolean } | { ok: false; reason: 'not_found' | 'cancelled' }> {
+  /** Personas presentes en total; sin número, todas. */
+  arrived?: number | null;
+}): Promise<RecordCheckInResult> {
   const ctx: { notifyId: number | null } = { notifyId: null };
 
-  const outcome = await prisma.$transaction(
-    async (tx: Prisma.TransactionClient): Promise<{ ok: true; alreadyCheckedIn: boolean } | { ok: false; reason: 'not_found' | 'cancelled' }> => {
-      const booking = await tx.booking.findUnique({
-        where: { bookingCode: params.bookingCode },
-        select: { id: true, bookingCode: true, status: true, checkedInAt: true, date: true, experience: { select: { durationMinutes: true } } },
-      });
-      if (!booking) return { ok: false, reason: 'not_found' };
-      if (booking.status === 'CANCELLED') return { ok: false, reason: 'cancelled' };
-      if (booking.checkedInAt) return { ok: true, alreadyCheckedIn: true };
+  const outcome = await prisma.$transaction(async (tx: Prisma.TransactionClient): Promise<RecordCheckInResult> => {
+    const read = () => tx.booking.findUnique({
+      where: { bookingCode: params.bookingCode },
+      select: { id: true, bookingCode: true, status: true, checkedInAt: true, guests: true, guestsArrived: true, date: true, experience: { select: { durationMinutes: true } } },
+    });
+    let booking = await read();
+    if (!booking) return { ok: false, reason: 'not_found' };
+    if (booking.status === 'CANCELLED') return { ok: false, reason: 'cancelled' };
+    const { guests } = booking;
+    const wanted = clampArrived(params.arrived, guests);
+    const event = (fromStatus: BookingStatus, note: string | null) => tx.bookingEvent.create({
+      data: {
+        bookingId: booking!.id,
+        bookingCode: booking!.bookingCode,
+        type: 'CHECKED_IN',
+        fromStatus,
+        toStatus: 'CONFIRMED',
+        actorRole: params.actor.role,
+        actorUserId: params.actor.userId ?? null,
+        reason: [note, params.offline ? `Leído sin señal a las ${(params.at ?? new Date()).toISOString()}; recibido después` : null].filter(Boolean).join('. ') || null,
+      },
+    });
 
-      // Actualización condicionada: si dos escaneos llegan a la vez (dos operarios, o un
-      // reintento al recuperar señal), solo uno la gana; el otro no crea un segundo evento
-      // ni un segundo aviso de valoración.
+    if (!booking.checkedInAt) {
+      // Condicionada: si dos escaneos llegan a la vez (dos operarios, o un reintento al recuperar señal), solo uno la
+      // gana; el otro sigue abajo como un segundo escaneo.
       const updated = await tx.booking.updateMany({
         where: { id: booking.id, checkedInAt: null, status: { not: 'CANCELLED' } },
-        data: { status: 'CONFIRMED', checkedInAt: params.at ?? new Date() },
+        data: { status: 'CONFIRMED', checkedInAt: params.at ?? new Date(), guestsArrived: wanted },
       });
-      if (updated.count === 0) return { ok: true, alreadyCheckedIn: true };
-      await tx.bookingEvent.create({
-        data: {
-          bookingId: booking.id,
-          bookingCode: booking.bookingCode,
-          type: 'CHECKED_IN',
-          fromStatus: booking.status,
-          toStatus: 'CONFIRMED',
-          actorRole: params.actor.role,
-          actorUserId: params.actor.userId ?? null,
-          reason: params.offline ? `Leído sin señal a las ${(params.at ?? new Date()).toISOString()}; recibido después` : null,
-        },
-      });
-      // Comprobante ya; la valoración, 1 h después de que termina la actividad (antes salía al empezar).
-      await enqueueNotifications(tx, booking.id, [
-        { event: 'CHECKED_IN', recipientRole: 'GUEST' },
-        { event: 'REVIEW_REQUEST', recipientRole: 'GUEST', notBefore: reviewSendAt(booking.date, booking.experience?.durationMinutes ?? 0, new Date()) },
-      ]);
-      ctx.notifyId = booking.id;
-      return { ok: true, alreadyCheckedIn: false };
-    },
-  );
+      if (updated.count > 0) {
+        await event(booking.status, wanted < guests ? `Llegaron ${wanted} de ${guests}` : null);
+        // Comprobante ya; la valoración, 1 h después de que termina la actividad (antes salía al empezar).
+        await enqueueNotifications(tx, booking.id, [
+          { event: 'CHECKED_IN', recipientRole: 'GUEST' },
+          { event: 'REVIEW_REQUEST', recipientRole: 'GUEST', notBefore: reviewSendAt(booking.date, booking.experience?.durationMinutes ?? 0, new Date()) },
+        ]);
+        ctx.notifyId = booking.id;
+        return { ok: true, alreadyCheckedIn: false, arrived: wanted, guests };
+      }
+      booking = await read();
+      if (!booking) return { ok: false, reason: 'not_found' };
+      if (booking.status === 'CANCELLED') return { ok: false, reason: 'cancelled' };
+    }
+
+    // Ya tenía check-in: solo cambia algo si ahora hay más personas (condicionado al número leído).
+    const before = arrivedOf(booking);
+    if (typeof params.arrived !== 'number' || wanted <= before) return { ok: true, alreadyCheckedIn: true, arrived: before, guests };
+    const more = await tx.booking.updateMany({
+      where: { id: booking.id, guestsArrived: { lt: wanted }, status: { not: 'CANCELLED' } },
+      data: { guestsArrived: wanted },
+    });
+    if (more.count === 0) return { ok: true, alreadyCheckedIn: true, arrived: before, guests };
+    await event(booking.status, `Llegaron ${wanted} de ${guests} (antes ${before})`);
+    // Comprobante nuevo: el viajero ve siempre el número por el que le cobran.
+    await enqueueNotifications(tx, booking.id, [{ event: 'CHECKED_IN', recipientRole: 'GUEST', version: String(wanted) }]);
+    ctx.notifyId = booking.id;
+    return { ok: true, alreadyCheckedIn: false, arrived: wanted, guests };
+  });
 
   if (ctx.notifyId !== null) await flushForBooking(ctx.notifyId);
   return outcome;

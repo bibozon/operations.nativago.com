@@ -35,15 +35,19 @@ export async function POST(req: NextRequest) {
   // Escaneo sin señal: el servicio manda la hora en que se leyó (ISO). Si no es creíble, performCheckIn usa la de ahora.
   const scannedAt = typeof body?.scannedAt === 'string' ? Date.parse(body.scannedAt) : null;
 
+  // Cuántas personas del grupo llegaron. Opcional: sin número, todas. Nunca pasa de lo reservado.
+  const arrived = Number.isInteger(body?.arrived) && body.arrived > 0 ? (body.arrived as number) : null;
+
   const result = await performCheckIn({
     bookingCode,
     expectedOperatorId,
     scannedAt,
+    arrived,
     // Queda en el historial (BookingEvent) con el usuario real del operario.
     actor: { role: 'PANEL_SERVICE', userId: actorUserId },
   });
 
-  if (result.ok) return NextResponse.json({ ok: true, alreadyCheckedIn: result.alreadyCheckedIn });
+  if (result.ok) return NextResponse.json({ ok: true, alreadyCheckedIn: result.alreadyCheckedIn, arrived: result.arrived, guests: result.guests });
   // Otro operador = 404: no se revela que la reserva existe.
   if (result.reason === 'not_found' || result.reason === 'other_operator') {
     return NextResponse.json({ ok: false }, { status: 404 });

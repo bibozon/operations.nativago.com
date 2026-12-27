@@ -156,6 +156,11 @@ model Experience {
   meetingPoint String?
   meetingPointPhoto String?
 
+  // Actividades de riesgo (buceo y otras): el operador debe hablar con el viajero antes de la salida. `requirements`
+  // es el texto que lee el viajero antes de reservar.
+  precheckRequired Boolean @default(false)
+  requirements String?
+
     operatorId String
     cityId String
     categoryId String
@@ -213,6 +218,7 @@ model AvailabilitySlot {
   experience   Experience @relation(fields: [experienceId], references: [id])
   date         DateTime
   startTime    DateTime
+  delayedTo    DateTime?  // «Saída atrasada»: hora nueva; mueve la ventana del check-in
   capacity     Int        @default(1)
   @@unique([experienceId, date, startTime])
   // capacity: required, integer, > 0, max 50 (enforced in backend)
@@ -262,16 +268,35 @@ model Booking {
   paymentType    PaymentType   @default(DEPOSIT)
   qrCode         String?
   cancelReason   String?
+  cancelCode     String?   // motivo de la lista cerrada (weather, port_closed, …); cancelReason guarda el texto
+  cancelledBy    String?   // GUEST | OPERATOR | NATIVAGO | SYSTEM
+  cancelledAt    DateTime?
   // Momento real del check-in por QR (asistencia confirmada). Es la señal que
   // cuenta para la comisión del piloto y la meta de 100 reservas — distinta de
   // status=CONFIRMED, que también se marca a mano desde el panel.
   checkedInAt    DateTime?
+  // Cuántas personas del grupo llegaron. Vacío: aún sin check-in, o check-in anterior a este campo (cuentan todas).
+  guestsArrived  Int?
   countryId      String?
   createdAt      DateTime      @default(now())
 
   experience Experience @relation(fields: [experienceId], references: [id])
   country    Country?   @relation(fields: [countryId], references: [id])
   review     Review?
+  precheck   BookingPrecheck?
+}
+
+// Contacto previo del operador en actividades de riesgo. Solo el RESULTADO: nunca datos de salud (LGPD); el formulario
+// médico lo recoge y lo guarda el operador.
+model BookingPrecheck {
+  id            String   @id @default(cuid())
+  bookingId     Int      @unique
+  booking       Booking  @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  result        String   // CLEARED | NEEDS_DOCTOR | NOT_FIT
+  clearedGuests Int      @default(0)
+  createdById   Int?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
 }
 
 enum PaymentStatus {

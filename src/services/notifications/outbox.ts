@@ -3,6 +3,7 @@
 // reintentos. Si el proveedor de correo falla o no está configurado, el aviso no
 // se pierde ni rompe la reserva: queda en cola hasta que se pueda enviar.
 
+import { amountForArrived, arrivedOf } from '@/lib/arrivals';
 import type { Prisma, PrismaClient } from '@prisma/client';
 import prisma from '@/lib/db';
 import { guestLinks } from '@/lib/bookingLink';
@@ -36,6 +37,8 @@ export interface OutboxItem {
   recipientRole: OutboxRecipient;
   /** No enviar antes de este instante (p. ej. la valoración, después de que termina la actividad). */
   notBefore?: Date;
+  /** Distingue un aviso repetido a propósito (p. ej. el comprobante cuando llega alguien más del grupo). */
+  version?: string;
 }
 
 const MAX_ATTEMPTS = 5;
@@ -45,7 +48,7 @@ const EXPIRE_AFTER_MS = 48 * 60 * 60_000; // un aviso de más de 48 h ya no sirv
 type Db = Prisma.TransactionClient | PrismaClient;
 
 export function dedupeKeyFor(bookingId: number, item: OutboxItem, channel = 'EMAIL'): string {
-  return `${bookingId}:${item.event}:${item.recipientRole}:${channel}`;
+  return `${bookingId}:${item.event}:${item.recipientRole}:${channel}${item.version ? `:${item.version}` : ''}`;
 }
 
 // Segundos de espera antes del siguiente intento: 2, 4, 8, 16 min.
@@ -88,7 +91,7 @@ async function loadMailData(bookingId: number): Promise<(BookingMailData & { sta
           title: true,
           meetingPoint: true,
           operator: { select: { name: true, email: true } },
-          country: { select: { code: true, timezone: { select: { ianaName: true } } } },
+          country: { select: { code: true, timezone: { select: { ianaName: true } }, defaultCurrency: { select: { code: true } } } },
         },
       },
     },
@@ -115,6 +118,9 @@ async function loadMailData(bookingId: number): Promise<(BookingMailData & { sta
     confirmed: booking.status === 'CONFIRMED',
     lang: langForCountry(booking.experience.country?.code),
     checkedInAt: booking.checkedInAt,
+    arrived: arrivedOf(booking),
+    amountDue: amountForArrived(booking),
+    currency: booking.experience.country?.defaultCurrency?.code ?? null,
     status: booking.status,
   };
 }

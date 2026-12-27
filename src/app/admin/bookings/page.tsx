@@ -120,7 +120,7 @@ export default async function BookingsPage({
                 {new Date(b.date).toLocaleDateString('es-CO')}
               </td>
               <td className="border px-2 py-1">{b.customerName}</td>
-              <td className="border px-2 py-1 text-right">{b.guests}</td>
+              <td className="border px-2 py-1 text-right">{b.checkedInAt && b.guestsArrived !== null && b.guestsArrived < b.guests ? `${b.guestsArrived} de ${b.guests}` : b.guests}</td>
               <td className="border px-2 py-1">{b.status}</td>
               <td className="border px-2 py-1 text-center">
                 {b.status === 'CANCELLED' ? (
