@@ -24,6 +24,8 @@ export interface BookingMailData {
   reviewUrl: string;
   panelUrl: string;
   lang: Lang;
+  /** ¿La reserva ya está confirmada? Cambia lo que se le pide al operador. */
+  confirmed?: boolean;
   /** Hora real del check-in (aviso CHECKED_IN). */
   checkedInAt?: Date | null;
 }
@@ -109,17 +111,23 @@ export function operatorNewBooking(d: BookingMailData): RenderedMail {
   const labels = pt
     ? { exp: 'Experiência', date: 'Data', people: 'Pessoas', code: 'Código' }
     : { exp: 'Experiencia', date: 'Fecha', people: 'Personas', code: 'Código' };
+  // Con horarios publicados ya está confirmada: solo se pide actuar si no puede atender. Sin horarios, hay que responder.
+  const ask = pt
+    ? (d.confirmed ? 'Ela já está confirmada e os lugares saíram da venda. Se você não puder atender, cancele no painel e escreva o motivo: o viajante é avisado na hora.' : 'O viajante está esperando a sua resposta: confirme ou cancele no painel.')
+    : (d.confirmed ? 'Ya está confirmada y los lugares salieron de la venta. Si no puedes atenderla, cancélala en el panel y escribe el motivo: el viajero recibe el aviso al momento.' : 'El viajero espera tu respuesta: confírmala o cancélala en el panel.');
   const body = pt
     ? `<p>Olá <strong>${esc(d.operatorName)}</strong>,</p>
-       <p>Você tem uma nova reserva de <strong>${esc(d.guestName)}</strong>. Confirme ou cancele no painel assim que possível, conferindo a sua disponibilidade em outros canais.</p>
+       <p>Você tem uma nova reserva de <strong>${esc(d.guestName)}</strong>. ${ask}</p>
        ${detailsBlock(d, labels)}${button(d.panelUrl, 'Abrir painel de reservas')}`
     : `<p>Hola <strong>${esc(d.operatorName)}</strong>,</p>
-       <p>Tienes una nueva reserva de <strong>${esc(d.guestName)}</strong>. Confírmala o cancélala en el panel lo antes posible, revisando tu disponibilidad en otros canales.</p>
+       <p>Tienes una nueva reserva de <strong>${esc(d.guestName)}</strong>. ${ask}</p>
        ${detailsBlock(d, labels)}${button(d.panelUrl, 'Abrir panel de reservas')}`;
   return {
     to: d.operatorEmail,
-    subject: pt ? `Nova reserva — ${d.experienceTitle}` : `Nueva reserva — ${d.experienceTitle}`,
-    html: layout(pt ? 'Nova reserva' : 'Nueva reserva', '#FA9008', body, '© 2026 NativaGo'),
+    subject: d.confirmed
+      ? (pt ? `Nova reserva confirmada — ${d.experienceTitle}` : `Nueva reserva confirmada — ${d.experienceTitle}`)
+      : (pt ? `Responda: nova reserva — ${d.experienceTitle}` : `Responde: nueva reserva — ${d.experienceTitle}`),
+    html: layout(d.confirmed ? (pt ? 'Nova reserva confirmada' : 'Nueva reserva confirmada') : (pt ? 'Nova reserva: falta a sua resposta' : 'Nueva reserva: falta tu respuesta'), '#FA9008', body, '© 2026 NativaGo'),
   };
 }
 

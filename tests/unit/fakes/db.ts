@@ -33,7 +33,8 @@ const booking = {
   },
   async updateMany({ where, data }: any) {
     await sleep(1);
-    const b = state.bookings.find((x: any) => x.id === where.id && x.checkedInAt === null && x.status !== 'CANCELLED');
+    const b = state.bookings.find((x: any) => x.id === where.id && (where.checkedInAt === undefined || (x.checkedInAt ?? null) === where.checkedInAt)
+      && (typeof where.status === 'string' ? x.status === where.status : !where.status?.not || x.status !== where.status.not));
     if (!b) return { count: 0 };
     Object.assign(b, data);
     return { count: 1 };

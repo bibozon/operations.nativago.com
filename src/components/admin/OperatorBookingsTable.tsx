@@ -8,12 +8,11 @@ const STATUS_STYLES: Record<string, string> = {
   CANCELLED: 'bg-red-50 text-red-700',
 };
 
-// PENDING acá significa "reservada, falta el check-in" — no "esperando que
-// el operador la apruebe" (no existe ese paso hoy, ver nota en
-// bookingActions.ts). Se rotula así para no insinuar un flujo que no existe.
+// Con horarios publicados la reserva nace CONFIRMED; PENDING = espera la respuesta del operador
+// (services/booking/transitions.ts → initialStatus). La asistencia es checkedInAt, no el estado.
 const STATUS_LABELS: Record<string, string> = {
-  PENDING: 'Reservada · falta check-in',
-  CONFIRMED: 'Check-in confirmado',
+  PENDING: 'Espera tu confirmación',
+  CONFIRMED: 'Confirmada',
   CANCELLED: 'Cancelada',
 };
 

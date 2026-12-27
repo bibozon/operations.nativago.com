@@ -7,6 +7,7 @@ import type { Prisma, PrismaClient } from '@prisma/client';
 import prisma from '@/lib/db';
 import { guestLinks } from '@/lib/bookingLink';
 import { sendEmail, isEmailConfigured } from '@/lib/mailer';
+import { localDateIn, safeTimeZone } from '@/lib/dayWindow';
 import {
   langForCountry,
   guestBookingReceived,
@@ -68,10 +69,13 @@ export async function enqueueNotifications(db: Db, bookingId: number, items: Out
   });
 }
 
-// Panel del operador: en el CMS detrás del Marketplace (MVP_PUBLIC_URL) o, sin él, el propio CMS (CMS_PUBLIC_URL).
-function operatorPanelUrl(mvpBase: string | null): string {
+// Panel del operador: el nuevo (PANEL_PUBLIC_URL), en el día de la reserva; sin él, el CMS detrás del Marketplace
+// (MVP_PUBLIC_URL) o el propio CMS (CMS_PUBLIC_URL). El enlace no lleva datos del viajero.
+export function operatorPanelUrl(mvpBase: string | null, day: string): string {
+  const panel = (process.env.PANEL_PUBLIC_URL ?? '').trim().replace(/\/+$/, '');
+  if (/^https?:\/\//.test(panel)) return `${panel}/operario/?data=${day}`;
   const base = mvpBase ?? ((process.env.CMS_PUBLIC_URL ?? '').trim().replace(/\/+$/, '') || null);
-  if (!base) throw new Error('MVP_PUBLIC_URL o CMS_PUBLIC_URL no configurada — no se puede armar el enlace del panel');
+  if (!base) throw new Error('PANEL_PUBLIC_URL, MVP_PUBLIC_URL o CMS_PUBLIC_URL no configurada — no se puede armar el enlace del panel');
   return `${base}/cms/admin/bookings`;
 }
 
@@ -107,7 +111,8 @@ async function loadMailData(bookingId: number): Promise<(BookingMailData & { sta
     reason: booking.cancelReason,
     voucherUrl: links.voucherUrl,
     reviewUrl: links.reviewUrl,
-    panelUrl: operatorPanelUrl(mvpBase),
+    panelUrl: operatorPanelUrl(mvpBase, localDateIn(booking.date, safeTimeZone(booking.experience.country?.timezone.ianaName))),
+    confirmed: booking.status === 'CONFIRMED',
     lang: langForCountry(booking.experience.country?.code),
     checkedInAt: booking.checkedInAt,
     status: booking.status,

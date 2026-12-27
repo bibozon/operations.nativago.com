@@ -1,5 +1,6 @@
 import { enqueueNotifications, flushForBooking } from '@/services/notifications/outbox';
 import { dayUsage } from '@/services/booking/capacity';
+import { initialStatus } from '@/services/booking/transitions';
 import { safeTimeZone } from '@/lib/dayWindow';
 import { NextRequest, NextResponse } from 'next/server';
 import { Prisma } from '@prisma/client';
@@ -205,6 +206,7 @@ export async function POST(req: NextRequest) {
           countryId: exp.countryId,
           date: bookingDate,
           guests: safeGuests,
+          status: initialStatus(usage.departure, deposit),
           customerName: customerName.slice(0, 100),
           customerEmail: customerEmail.toLowerCase().trim(),
           customerPhone: customerPhone ? String(customerPhone).slice(0, 30) : null,
@@ -231,7 +233,8 @@ export async function POST(req: NextRequest) {
         },
       });
       await enqueueNotifications(tx, created.id, [
-        { event: 'BOOKING_CREATED', recipientRole: 'GUEST' },
+        // Un solo correo al viajero: «confirmada» si ya lo está, o «pedido recibido» si espera al operador.
+        { event: created.status === 'CONFIRMED' ? 'BOOKING_CONFIRMED' : 'BOOKING_CREATED', recipientRole: 'GUEST' },
         { event: 'BOOKING_CREATED', recipientRole: 'OPERATOR' },
       ]);
       return created;
@@ -309,6 +312,7 @@ export async function POST(req: NextRequest) {
       experienceTitle: exp.title,
       date: booking.date,
       guests: booking.guests,
+      status: booking.status,
       amount: total,
       depositAmount: deposit,
       remainingAmount: remaining,

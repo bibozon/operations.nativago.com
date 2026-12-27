@@ -18,6 +18,14 @@ const ALLOWED: Record<BookingStatus, BookingStatus[]> = {
   CANCELLED: [],
 };
 
+/**
+ * Estado con el que nace una reserva. Con horarios publicados se confirma al instante: la salida existe y los lugares se
+ * comprobaron en la misma transacción. Sin horarios (hora libre) o con anticipo por pagar, espera al operador.
+ */
+export function initialStatus(departure: 'published' | 'free' | 'none', deposit: number): 'CONFIRMED' | 'PENDING' {
+  return departure === 'published' && deposit <= 0 ? 'CONFIRMED' : 'PENDING';
+}
+
 export function canTransition(from: BookingStatus, to: BookingStatus): boolean {
   return ALLOWED[from].includes(to);
 }
@@ -45,6 +53,8 @@ export async function changeBookingStatus(params: {
   to: BookingStatus;
   actor: Actor;
   reason?: string | null;
+  /** Si el check-in llega antes, no se cambia nada (la persona ya vino). */
+  onlyWithoutCheckIn?: boolean;
 }): Promise<ChangeResult> {
   const { to, actor } = params;
   const reason = params.reason?.trim().slice(0, 300) || null;
@@ -59,10 +69,12 @@ export async function changeBookingStatus(params: {
     if (booking.status === to) return { ok: true, changed: false };
     if (!canTransition(booking.status, to)) return { ok: false, reason: 'invalid_transition' };
 
-    await tx.booking.update({
-      where: { id: booking.id },
+    // Condicionada al estado leído: si otro cambio (o el check-in) llega a la vez, solo uno gana.
+    const updated = await tx.booking.updateMany({
+      where: { id: booking.id, status: booking.status, ...(params.onlyWithoutCheckIn ? { checkedInAt: null } : {}) },
       data: { status: to, ...(to === 'CANCELLED' ? { cancelReason: reason } : {}) },
     });
+    if (updated.count === 0) return { ok: false, reason: 'invalid_transition' };
     await tx.bookingEvent.create({
       data: {
         bookingId: booking.id,

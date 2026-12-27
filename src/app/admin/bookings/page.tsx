@@ -2,6 +2,7 @@ import prisma from '@/lib/db';
 import { redirect } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
 import { requireAuth, isStaffOrAbove } from '@/lib/requireRole';
+import { mayDecideBooking } from '@/services/booking/operatorDecision';
 import { changeBookingStatus, canTransition } from '@/services/booking/transitions';
 import type { BookingStatus } from '@prisma/client';
 
@@ -45,12 +46,7 @@ export default async function BookingsPage({
 
     if (!booking) return;
 
-    if (
-      !isStaffOrAbove(authInAction.role) &&
-      booking.experience.operatorId !== authInAction.operatorId
-    ) {
-      return;
-    }
+    if (!(await mayDecideBooking(authInAction, booking.experience.operatorId))) return;
 
     // Solo estados válidos; el cambio pasa por el servicio de transiciones
     // (valida, deja historial y encola los avisos al viajero/operador).
