@@ -12,9 +12,11 @@ import prisma from '@/lib/db';
 import type { AuditActor } from '@/lib/auditLog';
 import { dayWindowIn, localDateIn, localDayStartIn, localInstantIn, localTimeIn, safeTimeZone } from '@/lib/dayWindow';
 import { uploadPhoto, type PhotoError } from '@/lib/photo';
+import { lastReviewNotes } from '@/services/catalog/activityReview';
+import { activityKey } from '@/services/catalog/repeated';
 import { createExperience, setExperienceStatus, updateExperience } from '@/services/catalog/cms';
 
-export type ActivityError = 'invalid' | 'not_found' | 'not_approved' | 'invalid_city' | 'invalid_category' | 'too_many_photos'
+export type ActivityError = 'invalid' | 'not_found' | 'not_approved' | 'duplicate' | 'invalid_city' | 'invalid_category' | 'too_many_photos'
   | 'slot_exists' | 'slot_past' | 'has_bookings' | PhotoError;
 
 export const MAX_PHOTOS = 8;
@@ -27,7 +29,7 @@ export interface ActivityInput {
 }
 
 export interface ActivityView extends ActivityInput {
-  id: string; status: string; images: string[]; meetingPointPhoto: string | null; cityName: string; categoryName: string; updatedAt: string | null;
+  id: string; status: string; images: string[]; meetingPointPhoto: string | null; cityName: string; categoryName: string; categorySlug: string; reviewNote: string | null; updatedAt: string | null;
 }
 
 const str = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().replace(/\s+\n/g, '\n').slice(0, max) : '');
@@ -57,13 +59,13 @@ async function operatorOf(operatorId: string) {
 }
 
 const ownActivity = (operatorId: string, id: string) =>
-  ID_RE.test(id) ? prisma.experience.findFirst({ where: { id, operatorId }, include: { city: { select: { name: true } }, category: { select: { name: true } }, country: { select: { timezone: { select: { ianaName: true } } } } } }) : Promise.resolve(null);
+  ID_RE.test(id) ? prisma.experience.findFirst({ where: { id, operatorId }, include: { city: { select: { name: true } }, category: { select: { name: true, slug: true } }, country: { select: { timezone: { select: { ianaName: true } } } } } }) : Promise.resolve(null);
 
-function view(e: any): ActivityView {
+function view(e: any, reviewNote: string | null = null): ActivityView {
   return {
     id: e.id, title: e.title, description: e.description, price: e.price, durationMinutes: e.durationMinutes, capacity: e.capacity,
     cityId: e.cityId, categoryId: e.categoryId, meetingPoint: e.meetingPoint ?? null, meetingPointPhoto: e.meetingPointPhoto ?? null,
-    status: e.status, images: e.images ?? [], cityName: e.city?.name ?? '', categoryName: e.category?.name ?? '',
+    status: e.status, images: e.images ?? [], cityName: e.city?.name ?? '', categoryName: e.category?.name ?? '', categorySlug: e.category?.slug ?? '', reviewNote,
     updatedAt: e.updatedAt ? new Date(e.updatedAt).toISOString() : null,
   };
 }
@@ -75,19 +77,26 @@ async function checkRefs(countryId: string, v: Partial<ActivityInput>): Promise<
   return null;
 }
 
+/** El mismo operador no publica dos veces la misma actividad (mismo título y ciudad): confunde y ensucia el catálogo. */
+async function isRepeated(operatorId: string, title: string, cityId: string, exceptId?: string): Promise<boolean> {
+  const mine = await prisma.experience.findMany({ where: { operatorId }, select: { id: true, title: true, cityId: true } });
+  return mine.some((e) => e.id !== exceptId && activityKey(e.title, e.cityId) === activityKey(title, cityId));
+}
+
 export async function listActivities(operatorId: string) {
   const op = await operatorOf(operatorId);
   if (!op) return null;
   const [activities, cities, categories] = await Promise.all([
-    prisma.experience.findMany({ where: { operatorId }, orderBy: { createdAt: 'desc' }, include: { city: { select: { name: true } }, category: { select: { name: true } } } }),
+    prisma.experience.findMany({ where: { operatorId }, orderBy: { createdAt: 'desc' }, include: { city: { select: { name: true } }, category: { select: { name: true, slug: true } } } }),
     op.countryId ? prisma.city.findMany({ where: { countryId: op.countryId }, orderBy: { name: 'asc' }, select: { id: true, name: true } }) : Promise.resolve([]),
-    prisma.category.findMany({ orderBy: { name: 'asc' }, select: { id: true, name: true } }),
+    prisma.category.findMany({ orderBy: { name: 'asc' }, select: { id: true, name: true, slug: true } }),
   ]);
+  const notes = await lastReviewNotes(activities.filter((a) => a.status === 'REJECTED').map((a) => a.id));
   return {
     operator: { id: op.id, name: op.name, approved: op.verificationStatus === 'APPROVED' },
     currency: op.country?.defaultCurrency?.code ?? 'BRL',
     timeZone: safeTimeZone(op.country?.timezone?.ianaName),
-    activities: activities.map(view), cities, categories,
+    activities: activities.map((a) => view(a, notes.get(a.id) ?? null)), cities, categories,
   };
 }
 
@@ -101,6 +110,7 @@ export async function createActivity(operatorId: string, raw: Record<string, unk
   const refs = await checkRefs(op.countryId, parsed.value);
   if (refs) return { ok: false, error: refs };
   const v = parsed.value as ActivityInput;
+  if (await isRepeated(operatorId, v.title, v.cityId)) return { ok: false, error: 'duplicate' };
   const created = await createExperience({ ...v, operatorId, images: [] }, actor);
   const full = await ownActivity(operatorId, created.id);
   return { ok: true, activity: view(full ?? created) };
@@ -115,6 +125,9 @@ export async function updateActivity(operatorId: string, id: string, raw: Record
   if (!existing?.countryId) return { ok: false, error: 'not_found' };
   const refs = await checkRefs(existing.countryId, parsed.value);
   if (refs) return { ok: false, error: refs };
+  // Solo si cambia el título o la ciudad: una repetida que ya existía se puede seguir editando.
+  const title = parsed.value.title ?? existing.title, cityId = parsed.value.cityId ?? existing.cityId;
+  if (activityKey(title, cityId) !== activityKey(existing.title, existing.cityId) && (await isRepeated(operatorId, title, cityId, id))) return { ok: false, error: 'duplicate' };
   await updateExperience(id, parsed.value, actor);
   const backToReview = existing.status === 'REJECTED';
   if (backToReview) await setExperienceStatus(id, 'PENDING', actor);

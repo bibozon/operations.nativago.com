@@ -250,6 +250,12 @@ export function guestCheckedIn(d: BookingMailData): RenderedMail {
 export interface OperatorNoticeData { operatorName: string; email: string; lang: Lang; panelUrl: string | null }
 export type VerificationNotice = 'approve' | 'reject' | 'request_info' | 'suspend' | 'reactivate';
 
+/** Nota del equipo para el operador, resaltada. */
+function notesBox(notes: string | null | undefined, pt: boolean): string {
+  if (!notes) return '';
+  return `<div style="background:#F8FAFC;border-radius:10px;padding:12px 16px;margin:0 0 16px"><p style="margin:0;font-size:12px;font-weight:700;text-transform:uppercase;color:#94A3B8">${pt ? 'Observação da equipe' : 'Nota del equipo'}</p><p style="margin:4px 0 0">${esc(notes)}</p></div>`;
+}
+
 export function operatorVerificationNotice(action: VerificationNotice, d: OperatorNoticeData & { notes: string | null }): RenderedMail {
   const pt = d.lang === 'pt';
   const T = {
@@ -265,9 +271,7 @@ export function operatorVerificationNotice(action: VerificationNotice, d: Operat
       : ['Tu cuenta fue suspendida', 'Cuenta suspendida', 'Tu cuenta de operador fue suspendida y tus actividades no reciben nuevas reservas. Responde este correo para hablar con el equipo.', '#EF4444'],
   }[action];
   const [subject, banner, text, color] = T as [string, string, string, string];
-  const notes = d.notes
-    ? `<div style="background:#F8FAFC;border-radius:10px;padding:12px 16px;margin:0 0 16px"><p style="margin:0;font-size:12px;font-weight:700;text-transform:uppercase;color:#94A3B8">${pt ? 'Observação da equipe' : 'Nota del equipo'}</p><p style="margin:4px 0 0">${esc(d.notes)}</p></div>`
-    : '';
+  const notes = notesBox(d.notes, pt);
   const cta = d.panelUrl && action !== 'reject' ? button(d.panelUrl, pt ? 'Abrir o painel' : 'Abrir el panel') : '';
   return {
     to: d.email,
@@ -276,17 +280,18 @@ export function operatorVerificationNotice(action: VerificationNotice, d: Operat
   };
 }
 
-export function operatorActivityNotice(status: 'PUBLISHED' | 'REJECTED', d: OperatorNoticeData & { title: string }): RenderedMail {
+export function operatorActivityNotice(status: 'PUBLISHED' | 'REJECTED', d: OperatorNoticeData & { title: string; notes?: string | null }): RenderedMail {
   const pt = d.lang === 'pt';
   const published = status === 'PUBLISHED';
   const text = published
     ? (pt ? `A atividade «${d.title}» foi aprovada e já aparece no site para reservas.` : `La actividad «${d.title}» fue aprobada y ya aparece en el sitio para reservas.`)
     : (pt ? `A atividade «${d.title}» não foi aprovada. Revise textos, fotos e preço no painel e salve: ela volta para análise.` : `La actividad «${d.title}» no fue aprobada. Revisa textos, fotos y precio en el panel y guarda: vuelve a revisión.`);
   const cta = d.panelUrl ? button(d.panelUrl, pt ? 'Abrir o painel' : 'Abrir el panel') : '';
+  const notes = published ? '' : notesBox(d.notes, pt);
   return {
     to: d.email,
     subject: published ? (pt ? `Atividade publicada — ${d.title}` : `Actividad publicada — ${d.title}`) : (pt ? `Atividade não aprovada — ${d.title}` : `Actividad no aprobada — ${d.title}`),
     html: layout(published ? (pt ? 'Atividade publicada' : 'Actividad publicada') : (pt ? 'Atividade não aprovada' : 'Actividad no aprobada'), published ? '#10B981' : '#EF4444',
-      `<p>${pt ? 'Olá' : 'Hola'} <strong>${esc(d.operatorName)}</strong>,</p><p>${esc(text)}</p>${cta}`, '© 2026 NativaGo'),
+      `<p>${pt ? 'Olá' : 'Hola'} <strong>${esc(d.operatorName)}</strong>,</p><p>${esc(text)}</p>${notes}${cta}`, '© 2026 NativaGo'),
   };
 }

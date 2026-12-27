@@ -140,3 +140,27 @@ describe('rutas internas', () => {
     expect((await slotsRoute.GET(req('GET', `/api/internal/activities/slots?operatorId=opA&activityId=${id}&days=120`))).status).toBe(200);
   });
 });
+
+describe('actividades repetidas', () => {
+  it('el mismo operador no crea dos veces la misma (título y ciudad); otro operador sí puede', async () => {
+    const first = await createActivity('opA', GOOD, ACTOR);
+    expect(first.ok).toBe(true);
+    expect(await createActivity('opA', { ...GOOD, title: ' passeio de BÁRCO!' }, ACTOR)).toMatchObject({ ok: false, error: 'duplicate' });
+    state.operators.set('opB', { id: 'opB', name: 'Outro', verificationStatus: 'APPROVED', countryId: 'BR', country: BR });
+    expect((await createActivity('opB', GOOD, ACTOR)).ok).toBe(true);
+    const other = await createActivity('opA', { ...GOOD, title: 'Trilha do mirante' }, ACTOR);
+    if (!other.ok || !first.ok) throw new Error('no creó');
+    expect(await updateActivity('opA', other.activity.id, { title: 'Passeio de barco' }, ACTOR)).toMatchObject({ ok: false, error: 'duplicate' });
+    expect((await updateActivity('opA', first.activity.id, { title: 'Passeio de Barco', price: 200 }, ACTOR)).ok).toBe(true);
+  });
+  it('datos de ejemplo: cada experiencia una vez, repartida entre operadores, y repetir no oculta más', async () => {
+    const { repeatedSamples } = await import('@/services/catalog/repeated');
+    const rows = ['A', 'B', 'C', 'D'].flatMap((t) => ['op1', 'op2'].flatMap((o) => [1, 2].map((run) => ({ id: `${t}${o}${run}`, title: t, cityId: 'buz', operatorId: o, createdAt: new Date(run) }))));
+    const hide = new Set(repeatedSamples(rows));
+    const kept = rows.filter((r) => !hide.has(r.id));
+    expect(kept.map((r) => r.title).sort()).toEqual(['A', 'B', 'C', 'D']);
+    expect(kept.filter((r) => r.operatorId === 'op1')).toHaveLength(2);
+    expect(repeatedSamples(kept)).toEqual([]);
+  });
+});
+

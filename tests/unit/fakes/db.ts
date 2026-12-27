@@ -76,6 +76,7 @@ const withRefs = (e: any) => ({
   city: (state.cities ?? []).find((c: any) => c.id === e.cityId) ?? null,
   category: (state.categories ?? []).find((c: any) => c.id === e.categoryId) ?? null,
   country: state.operators?.get?.(e.operatorId)?.country ?? null,
+  operator: e.operator ?? state.operators?.get?.(e.operatorId) ?? null,
 });
 const db: any = {
   booking,
@@ -85,13 +86,13 @@ const db: any = {
   experience: {
     async findUnique({ where }: any) { const e = (state.experiences ?? []).find((x: any) => x.id === where.id); return e ? { ...e } : null; }, // copia, como Prisma
     async findFirst({ where }: any) { const e = (state.experiences ?? []).find((x: any) => x.id === where.id && x.operatorId === where.operatorId); return e ? withRefs(e) : null; },
-    async findMany({ where }: any) { return (state.experiences ?? []).filter((e: any) => e.operatorId === where.operatorId).map(withRefs); },
+    async findMany({ where }: any) { return (state.experiences ?? []).filter((e: any) => (!where.operatorId || e.operatorId === where.operatorId) && (!where.status || e.status === where.status)).map(withRefs); },
     async create({ data }: any) { const e = { id: `exp${(state.experiences ??= []).length + 1}`, capacity: 0, meetingPoint: null, meetingPointPhoto: null, createdAt: new Date(), updatedAt: null, ...data }; state.experiences.push(e); return e; },
     async update({ where, data }: any) { const e = state.experiences.find((x: any) => x.id === where.id); Object.assign(e, data, { updatedAt: new Date() }); return e; },
   },
   category: {
     async findUnique({ where }: any) { return (state.categories ?? []).find((c: any) => c.id === where.id) ?? null; },
-    async findMany() { return (state.categories ?? []).map(({ id, name }: any) => ({ id, name })); },
+    async findMany() { return (state.categories ?? []).map(({ id, name, slug }: any) => ({ id, name, slug })); },
   },
   // Cola real de avisos (solo avisos-cola.test.ts la usa sin el doble de outbox).
   notificationOutbox: {
@@ -104,7 +105,10 @@ const db: any = {
     },
     async update({ where, data }: any) { const r = state.outbox.find((x: any) => x.id === where.id); Object.assign(r, data); return r; },
   },
-  experienceAuditLog: { async create({ data }: any) { (state.audit ??= []).push(data); return data; } },
+  experienceAuditLog: {
+    async create({ data }: any) { (state.audit ??= []).push(data); return data; },
+    async findMany({ where }: any) { return [...(state.audit ?? [])].reverse().filter((l: any) => l.action === where.action && where.experienceId.in.includes(l.experienceId)); },
+  },
   availabilitySlot: {
     async findMany({ where }: any) {
       return (state.availabilitySlots ?? []).filter((s: any) => s.experienceId === where.experienceId && s.date >= where.date.gte && s.date < where.date.lt)

@@ -10,5 +10,5 @@ export type ExperienceCardDTO = {
   createdAt: Date;
   city: { id: string; name: string; country: string };
   category: { id: string; name: string; slug: string; depositRate: number };
-  operator: { id: string; name: string; phone: string | null };
+  operator: { id: string; name: string; phone: null };
 };

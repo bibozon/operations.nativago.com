@@ -1,6 +1,7 @@
 import prisma from '@/lib/db';
 import { logExperienceChange, diffFields, type AuditActor } from '@/lib/auditLog';
 import { notifyActivityStatus } from '@/services/notifications/operatorNotices';
+import { requestSiteRebuild } from '@/services/site/rebuild';
 
 export async function createCategory(data: { name: string; slug: string }) {
   return prisma.category.create({ data });
@@ -100,21 +101,24 @@ export async function setExperienceStatus(
   id: string,
   status: 'PUBLISHED' | 'REJECTED' | 'PENDING',
   actor: AuditActor,
-) {
+  /** Motivo para el operador (no aprobada o retirada): va en el correo y queda en el historial. */
+  reason: string | null = null,
+): Promise<{ emailSent: boolean; siteRebuild: boolean }> {
   const existing = await prisma.experience.findUnique({ where: { id }, select: { status: true } });
-  const updated = await prisma.experience.update({ where: { id }, data: { status } });
+  await prisma.experience.update({ where: { id }, data: { status } });
 
   await logExperienceChange({
     experienceId: id,
     action: 'STATUS_CHANGE',
-    changes: { status: { from: existing?.status ?? null, to: status } },
+    changes: { status: { from: existing?.status ?? null, to: status }, ...(reason ? { reason } : {}) },
     actor,
   });
 
   // Aviso al operador cuando el soporte publica o rechaza (no cuando la propia edición la devuelve a revisión).
-  if (existing?.status !== status && (status === 'PUBLISHED' || status === 'REJECTED')) await notifyActivityStatus(id, status);
-
-  return updated;
+  if (existing?.status === status) return { emailSent: false, siteRebuild: false };
+  const emailSent = status === 'PENDING' ? false : await notifyActivityStatus(id, status, reason);
+  const siteRebuild = status === 'PUBLISHED' || existing?.status === 'PUBLISHED' ? await requestSiteRebuild(`actividad ${id} → ${status}`) : false;
+  return { emailSent, siteRebuild };
 }
 
 export async function deleteExperience(id: string, actor: AuditActor) {
@@ -129,6 +133,7 @@ export async function deleteExperience(id: string, actor: AuditActor) {
     changes: { title: existing.title, operatorId: existing.operatorId, status: existing.status },
     actor,
   });
+  if (existing.status === 'PUBLISHED') await requestSiteRebuild(`actividad ${id} eliminada`);
 
   return existing;
 }
@@ -176,6 +181,7 @@ export async function updateExperience(
   const changes = diffFields(existing as unknown as Record<string, unknown>, data as Record<string, unknown>);
   if (Object.keys(changes).length > 0) {
     await logExperienceChange({ experienceId: id, action: 'UPDATE', changes, actor });
+    if (existing.status === 'PUBLISHED') await requestSiteRebuild(`actividad ${id} editada`);
   }
 
   return updated;

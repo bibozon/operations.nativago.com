@@ -21,7 +21,7 @@ const CARD_SELECT = {
   createdAt: true,
   category: { select: { id: true, name: true, slug: true, depositRate: true } },
   city: { select: { id: true, name: true, country: true } },
-  operator: { select: { id: true, name: true, phone: true } },
+  operator: { select: { id: true, name: true } },
 } satisfies Prisma.ExperienceSelect;
 
 export class PrismaExperienceRepository implements ExperienceRepository {

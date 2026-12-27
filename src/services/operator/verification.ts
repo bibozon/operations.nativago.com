@@ -1,5 +1,6 @@
 // Verificación de operadores: UNA implementación para la pantalla del CMS (/admin/operators/verification) y la ruta
 // interna del panel nuevo (/api/internal/admin/operators). Antes la lógica vivía dentro de la acción de la página.
+import { requestSiteRebuild } from '@/services/site/rebuild';
 import type { VerificationStatus } from '@prisma/client';
 import prisma from '@/lib/db';
 import { getOperatorReviewState, type OperatorReviewState } from '@/lib/operatorStatus';
@@ -36,6 +37,8 @@ export async function applyVerification(args: { operatorId: string; action: Veri
     where: { id: op.id },
     data: { verificationStatus: status, ...(args.action === 'request_info' ? { reviewNotes: notes } : clearsNotes ? { reviewNotes: null } : {}) },
   });
+  // El catálogo público solo muestra operadores aprobados: entrar o salir de ese estado cambia el sitio.
+  if (status === 'APPROVED' || op.verificationStatus === 'APPROVED') await requestSiteRebuild(`operador ${op.id} → ${status}`);
   // «Marcar listo para análisis» es interno: no se avisa. El resto, al correo del operador (sin bloquear la acción).
   const notify = () => (args.action === 'mark_pending' ? Promise.resolve(undefined) : notifyOperatorVerification(op.id, args.action, args.action === 'approve' || args.action === 'reactivate' ? null : notes));
   if (args.action !== 'approve') return { ok: true, status, emailSent: await notify() };

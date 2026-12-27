@@ -31,8 +31,8 @@ export async function notifyOperatorVerification(operatorId: string, action: Ver
   return send(operatorVerificationNotice(action, { operatorName: op.name, email: op.email, lang: langForCountry(op.country?.code), panelUrl: operatorPanelLink(), notes }), `verificación ${action}`);
 }
 
-export async function notifyActivityStatus(experienceId: string, status: 'PUBLISHED' | 'REJECTED'): Promise<boolean> {
+export async function notifyActivityStatus(experienceId: string, status: 'PUBLISHED' | 'REJECTED', reason: string | null = null): Promise<boolean> {
   const exp = await prisma.experience.findUnique({ where: { id: experienceId }, select: { title: true, operator: { select: { name: true, email: true, country: { select: { code: true } } } } } });
   if (!exp?.operator?.email) return false;
-  return send(operatorActivityNotice(status, { operatorName: exp.operator.name, email: exp.operator.email, lang: langForCountry(exp.operator.country?.code), panelUrl: operatorPanelLink(), title: exp.title }), `actividad ${status}`);
+  return send(operatorActivityNotice(status, { operatorName: exp.operator.name, email: exp.operator.email, lang: langForCountry(exp.operator.country?.code), panelUrl: operatorPanelLink(), title: exp.title, notes: reason }), `actividad ${status}`);
 }
