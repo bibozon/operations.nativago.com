@@ -33,11 +33,17 @@ describe('primer acceso del dueño (/api/internal/owner)', () => {
     expect(await call('dono@exemplo.com')).toEqual([200, true]);
     expect([state.users.length, state.users[3].password]).toEqual([4, saved]);
   }, 20_000);
-  it('un correo que ya es operador no sube de rol', async () => {
+  it('si el dueño ya tenía cuenta de operador, sube a superadmin y su contraseña anterior deja de servir', async () => {
     process.env.OWNER_EMAIL = 'op@exemplo.com';
     expect(await call('op@exemplo.com')).toEqual([200, true]);
-    expect(state.users[2].role).toBe('OPERATOR_AGENCY');
-  });
+    expect(state.users).toHaveLength(3);
+    expect(state.users[2].role).toBe('SUPERADMIN');
+    expect(state.users[2].password).toMatch(/^\$2/);
+    expect(state.users[0].email).toBe('desativado-1@nativago.invalid');
+    const saved = state.users[2].password;
+    await call('op@exemplo.com');
+    expect(state.users[2].password).toBe(saved);
+  }, 20_000);
   it('sin variable, con un dominio ajeno o sin clave no hace nada', async () => {
     expect([ownerEmail({}), ownerEmail({ OWNER_EMAIL: 'x' }), ownerEmail({ OWNER_EMAIL: 'admin@nativago.com' })]).toEqual([null, null, null]);
     expect((await call('dono@exemplo.com', 'b'.repeat(40)))[0]).toBe(401);
