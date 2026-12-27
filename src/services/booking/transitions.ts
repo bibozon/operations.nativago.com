@@ -107,6 +107,9 @@ export function reviewSendAt(start: Date, durationMinutes: number, now: Date): D
 export async function recordCheckIn(params: {
   bookingCode: string;
   actor: Actor;
+  /** Cuándo se leyó el QR; sin señal es antes de que llegue aquí. */
+  at?: Date;
+  offline?: boolean;
 }): Promise<{ ok: true; alreadyCheckedIn: boolean } | { ok: false; reason: 'not_found' | 'cancelled' }> {
   const ctx: { notifyId: number | null } = { notifyId: null };
 
@@ -125,7 +128,7 @@ export async function recordCheckIn(params: {
       // ni un segundo aviso de valoración.
       const updated = await tx.booking.updateMany({
         where: { id: booking.id, checkedInAt: null, status: { not: 'CANCELLED' } },
-        data: { status: 'CONFIRMED', checkedInAt: new Date() },
+        data: { status: 'CONFIRMED', checkedInAt: params.at ?? new Date() },
       });
       if (updated.count === 0) return { ok: true, alreadyCheckedIn: true };
       await tx.bookingEvent.create({
@@ -137,6 +140,7 @@ export async function recordCheckIn(params: {
           toStatus: 'CONFIRMED',
           actorRole: params.actor.role,
           actorUserId: params.actor.userId ?? null,
+          reason: params.offline ? `Leído sin señal a las ${(params.at ?? new Date()).toISOString()}; recibido después` : null,
         },
       });
       // Comprobante ya; la valoración, 1 h después de que termina la actividad (antes salía al empezar).

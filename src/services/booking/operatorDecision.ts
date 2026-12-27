@@ -1,10 +1,11 @@
 // Confirmar o cancelar una reserva por parte del operador (o del equipo NativaGo). Única implementación de la regla:
 // la usan la ruta de servicio (/api/internal/bookings, panel nuevo) y las pantallas del CMS.
 import prisma from '@/lib/db';
-import { CHECKIN_WINDOW_MS } from './checkin';
 import { changeBookingStatus } from './transitions';
 
 export type BookingAction = 'confirm' | 'cancel';
+/** El operador puede cancelar hasta 2 h después de la hora: el barco que espera y al final no sale por el mar. */
+export const DECISION_LATE_MS = 2 * 60 * 60 * 1000;
 export const REASON_MIN = 4;
 export const REASON_MAX = 300;
 
@@ -15,7 +16,7 @@ export type DecisionResult =
 /**
  * - Cancelar exige un motivo: el viajero lo recibe por correo y queda en el historial.
  * - Con check-in hecho no se cancela: la persona ya vino (cuenta para ventas y comisión).
- * - Pasado el plazo del check-in (2 h después del inicio) ya no se cambia nada.
+ * - Pasadas 2 h de la hora reservada ya no se cambia nada (el check-in cierra antes: checkin.ts).
  */
 export async function decideBooking(p: {
   bookingCode: string; expectedOperatorId: string; action: BookingAction; reason?: string | null; actorUserId: number; now?: number;
@@ -29,7 +30,7 @@ export async function decideBooking(p: {
   const to = p.action === 'confirm' ? 'CONFIRMED' as const : 'CANCELLED' as const;
   if (booking.status === 'CANCELLED') return to === 'CANCELLED' ? { ok: true, changed: false, status: to } : { ok: false, reason: 'cancelled' };
   if (booking.checkedInAt) return { ok: false, reason: 'checked_in' };
-  if ((p.now ?? Date.now()) > new Date(booking.date).getTime() + CHECKIN_WINDOW_MS) return { ok: false, reason: 'past' };
+  if ((p.now ?? Date.now()) > new Date(booking.date).getTime() + DECISION_LATE_MS) return { ok: false, reason: 'past' };
   if (to === 'CANCELLED' && reason.length < REASON_MIN) return { ok: false, reason: 'reason_required' };
 
   // El rol sale de la base, no de quien llama: decide si además se avisa al operador (lo canceló NativaGo, no él).

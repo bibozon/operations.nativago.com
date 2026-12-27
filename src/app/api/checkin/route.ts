@@ -4,7 +4,7 @@ import { performCheckIn } from '@/services/booking/checkin';
 
 // El QR generado en la reserva codifica "NATIVAGO:<bookingCode>" (ver
 // src/app/api/catalog/bookings/route.ts) — bookingCode es el identificador
-// real, no el id numérico interno. La lógica (ventana de 2 h antes a 2 h
+// real, no el id numérico interno. La lógica (ventana de 2 h antes a 15 min
 // después, historial, avisos, pioneros) vive en services/booking/checkin.ts,
 // compartida con la ruta de servicio /api/internal/checkin.
 
@@ -54,7 +54,7 @@ export async function POST(req: NextRequest) {
       );
     case 'expired':
       return NextResponse.json(
-        { error: 'El QR venció — pasaron más de 2 horas desde el inicio de la actividad' },
+        { error: 'El check-in ya cerró: se cierra 15 minutos después de la hora reservada' },
         { status: 409 },
       );
   }

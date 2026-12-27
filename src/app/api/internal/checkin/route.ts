@@ -32,9 +32,13 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: false }, { status: 400 });
   }
 
+  // Escaneo sin señal: el servicio manda la hora en que se leyó (ISO). Si no es creíble, performCheckIn usa la de ahora.
+  const scannedAt = typeof body?.scannedAt === 'string' ? Date.parse(body.scannedAt) : null;
+
   const result = await performCheckIn({
     bookingCode,
     expectedOperatorId,
+    scannedAt,
     // Queda en el historial (BookingEvent) con el usuario real del operario.
     actor: { role: 'PANEL_SERVICE', userId: actorUserId },
   });

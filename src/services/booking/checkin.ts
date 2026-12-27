@@ -4,12 +4,7 @@
 
 import prisma from '@/lib/db';
 import { recordCheckIn, type Actor } from './transitions';
-
-// Desde 2 horas antes del inicio: el check-in es la señal real de asistencia (cuenta para
-// la comisión y para las 100 reservas), no puede marcarse semanas antes.
-export const CHECKIN_EARLY_MS = 2 * 60 * 60 * 1000;
-// Hasta 2 horas después del inicio de la actividad.
-export const CHECKIN_WINDOW_MS = 2 * 60 * 60 * 1000;
+import { CHECKIN_EARLY_MS, CHECKIN_LATE_MS, scanTime } from './window';
 
 export type PerformCheckInResult =
   | { ok: true; alreadyCheckedIn: boolean; title: string }
@@ -21,8 +16,11 @@ export async function performCheckIn(params: {
   /** Si se indica, la reserva debe pertenecer a este operador (null = cualquiera, p. ej. staff). */
   expectedOperatorId?: string | null;
   now?: number;
+  /** Escaneo hecho sin señal: cuándo se leyó el QR (ms). */
+  scannedAt?: number | null;
 }): Promise<PerformCheckInResult> {
-  const now = params.now ?? Date.now();
+  const received = params.now ?? Date.now();
+  const now = scanTime(params.scannedAt, received);
   const booking = await prisma.booking.findUnique({
     where: { bookingCode: params.bookingCode },
     include: {
@@ -42,9 +40,9 @@ export async function performCheckIn(params: {
   }
   if (booking.status === 'CANCELLED') return { ok: false, reason: 'cancelled' };
   if (now < booking.date.getTime() - CHECKIN_EARLY_MS) return { ok: false, reason: 'too_early' };
-  if (now > booking.date.getTime() + CHECKIN_WINDOW_MS) return { ok: false, reason: 'expired' };
+  if (now > booking.date.getTime() + CHECKIN_LATE_MS) return { ok: false, reason: 'expired' };
 
-  const checkIn = await recordCheckIn({ bookingCode: params.bookingCode, actor: params.actor });
+  const checkIn = await recordCheckIn({ bookingCode: params.bookingCode, actor: params.actor, at: new Date(now), offline: now !== received });
   if (!checkIn.ok) return { ok: false, reason: checkIn.reason };
 
   // Primera reserva con check-in confirmado de un operador pionero: queda registrada como

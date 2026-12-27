@@ -3,6 +3,7 @@
 // si el país de la experiencia es Brasil (piloto), español en cualquier otro caso.
 // TODO: guardar el idioma del viajero en la reserva cuando el Marketplace lo envíe.
 
+import { CHECKIN_LATE_MS } from '@/services/booking/window';
 import { LOGO_CID, LOGO_SIZE } from '@/lib/emailLogo';
 
 export type Lang = 'es' | 'pt';
@@ -49,6 +50,15 @@ function dateLabel(d: BookingMailData): string {
     timeStyle: 'short',
     timeZone: d.timeZone,
   });
+}
+
+/** El check-in cierra 15 min después de la hora (services/booking/checkin.ts). Va en la confirmación y en el recordatorio. */
+function arrival(d: BookingMailData): string {
+  const at = (ms: number) => new Date(d.date.getTime() + ms).toLocaleTimeString(d.lang === 'pt' ? 'pt-BR' : 'es-CO', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: d.timeZone });
+  const [arrive, close] = [at(-30 * 60_000), at(CHECKIN_LATE_MS)];
+  return d.lang === 'pt'
+    ? `<p style="margin:0 0 16px"><strong>Chegue às ${arrive}.</strong> O check-in fecha às ${close}; depois disso o QR não funciona.</p>`
+    : `<p style="margin:0 0 16px"><strong>Llega a las ${arrive}.</strong> El check-in cierra a las ${close}; después el QR no funciona.</p>`;
 }
 
 /** Marco de todos los avisos: logo oficial, franja de color según el tipo, título y pie. Mismo diseño que los del panel. */
@@ -143,10 +153,10 @@ export function guestBookingConfirmed(d: BookingMailData): RenderedMail {
   const body = pt
     ? `<p>Olá <strong>${esc(d.guestName)}</strong>,</p>
        <p>Boas notícias: a sua reserva foi <strong>confirmada</strong>. Apresente o QR da sua reserva no check-in e pague o valor diretamente ao operador.</p>
-       ${detailsBlock(d, labels)}${meeting}${button(d.voucherUrl, 'Abrir QR de check-in')}`
+       ${detailsBlock(d, labels)}${arrival(d)}${meeting}${button(d.voucherUrl, 'Abrir QR de check-in')}`
     : `<p>Hola <strong>${esc(d.guestName)}</strong>,</p>
        <p>Buenas noticias: tu reserva fue <strong>confirmada</strong>. Presenta el QR de tu reserva en el check-in y paga el valor directamente al operador.</p>
-       ${detailsBlock(d, labels)}${meeting}${button(d.voucherUrl, 'Abrir QR de check-in')}`;
+       ${detailsBlock(d, labels)}${arrival(d)}${meeting}${button(d.voucherUrl, 'Abrir QR de check-in')}`;
   return {
     to: d.guestEmail,
     subject: pt ? `Reserva confirmada — ${d.experienceTitle}` : `Reserva confirmada — ${d.experienceTitle}`,
@@ -220,12 +230,12 @@ export function guestBookingReminder(d: BookingMailData): RenderedMail {
     : '';
   const body = pt
     ? `<p>Olá <strong>${esc(d.guestName)}</strong>,</p>
-       <p>Falta pouco para <strong>${esc(d.experienceTitle)}</strong>. Chegue uns minutos antes, mostre o QR da reserva no check-in e pague o valor diretamente ao operador.</p>
-       ${detailsBlock(d, labels)}${meeting}${button(d.voucherUrl, 'Abrir QR de check-in')}
+       <p>Falta pouco para <strong>${esc(d.experienceTitle)}</strong>. Mostre o QR da reserva no check-in e pague o valor diretamente ao operador.</p>
+       ${detailsBlock(d, labels)}${arrival(d)}${meeting}${button(d.voucherUrl, 'Abrir QR de check-in')}
        <p style="font-size:12px;color:#64748B">Imprevisto? Fale com o operador <strong>${esc(d.operatorName)}</strong> pela página da reserva.</p>`
     : `<p>Hola <strong>${esc(d.guestName)}</strong>,</p>
-       <p>Falta poco para <strong>${esc(d.experienceTitle)}</strong>. Llega unos minutos antes, muestra el QR de la reserva en el check-in y paga el valor directamente al operador.</p>
-       ${detailsBlock(d, labels)}${meeting}${button(d.voucherUrl, 'Abrir QR de check-in')}
+       <p>Falta poco para <strong>${esc(d.experienceTitle)}</strong>. Muestra el QR de la reserva en el check-in y paga el valor directamente al operador.</p>
+       ${detailsBlock(d, labels)}${arrival(d)}${meeting}${button(d.voucherUrl, 'Abrir QR de check-in')}
        <p style="font-size:12px;color:#64748B">¿Un imprevisto? Habla con el operador <strong>${esc(d.operatorName)}</strong> desde la página de la reserva.</p>`;
   return {
     to: d.guestEmail,

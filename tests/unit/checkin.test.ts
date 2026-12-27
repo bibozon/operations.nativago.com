@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { state } from './fakes/db';
+import { CHECKIN_LATE_MS } from '@/services/booking/window';
 import { setAuth } from './fakes/requireRole';
 import { POST as internalPost } from '@/app/api/internal/checkin/route';
 import { POST as panelPost } from '@/app/api/checkin/route';
@@ -63,6 +64,23 @@ describe('ruta de servicio /api/internal/checkin', () => {
     }
     expect(state.events).toHaveLength(0);
   });
+  it('cierra 15 minutos después de la hora (mismo valor que el panel)', async () => {
+    expect(CHECKIN_LATE_MS).toBe(900_000);
+    state.bookings[0].date = new Date(Date.now() - 14 * 60_000);
+    expect((await internalPost(req(ok, KEY))).status).toBe(200);
+    state.bookings[1].date = new Date(Date.now() - 16 * 60_000);
+    expect((await internalPost(req({ ...ok, bookingCode: 'NG-EARLY' }, KEY))).status).toBe(409);
+  });
+  it('leído sin señal a tiempo y recibido después: vale con la hora del escaneo y queda anotado; si no es creíble, no', async () => {
+    const at = new Date(Date.now() - 3 * H); // justo a la hora de NG-LATE
+    expect((await internalPost(req({ ...ok, bookingCode: 'NG-LATE', scannedAt: at.toISOString() }, KEY))).status).toBe(200);
+    expect(+state.bookings[2].checkedInAt).toBe(+at);
+    expect(state.events[0].reason).toContain('sin señal');
+    state.bookings[1].date = new Date(Date.now() - 13 * H);
+    for (const scannedAt of [new Date(Date.now() - 13 * H).toISOString(), new Date(Date.now() + H).toISOString(), 'ayer']) {
+      expect((await internalPost(req({ ...ok, bookingCode: 'NG-EARLY', scannedAt }, KEY))).status).toBe(409);
+    }
+  });
   it('carrera: dos escaneos simultáneos crean UN solo evento y UN solo aviso', async () => {
     state.delayReads = true;
     const [a, b] = await Promise.all([internalPost(req(ok, KEY)), internalPost(req(ok, KEY))]);
@@ -83,7 +101,7 @@ describe('ruta del panel del CMS /api/checkin (compatibilidad)', () => {
     expect(early.status).toBe(409);
     expect((await early.json()).error).toContain('2 horas antes');
     const late = await panelPost(panel('NG-LATE'));
-    expect((await late.json()).error).toContain('El QR venció');
+    expect((await late.json()).error).toContain('El check-in ya cerró');
     expect((await (await panelPost(panel('NG-CANCEL'))).json()).error).toContain('cancelada');
     setAuth({ role: 'OPERATOR_AGENCY', userId: 5, operatorId: 'op-B' });
     expect((await panelPost(panel('NG-EARLY'))).status).toBe(403);

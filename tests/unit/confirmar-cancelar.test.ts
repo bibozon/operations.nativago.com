@@ -7,7 +7,7 @@ import { POST as book } from '@/app/api/catalog/bookings/route';
 import { POST as checkIn } from '@/app/api/internal/checkin/route';
 import { mayDecideBooking } from '@/services/booking/operatorDecision';
 import { initialStatus } from '@/services/booking/transitions';
-import { operatorNewBooking, type BookingMailData } from '@/services/notifications/emailTemplates';
+import { guestBookingConfirmed, operatorNewBooking, type BookingMailData } from '@/services/notifications/emailTemplates';
 
 const KEY = 'k'.repeat(40);
 const H = 3_600_000;
@@ -55,6 +55,9 @@ describe('confirmar o cancelar (/api/internal/bookings)', () => {
     expect(await go('NG-NADA', 'cancel')).toEqual([404, 'not_found']);
     expect(await go('NG-DONE', 'cancel')).toEqual([409, 'checked_in']);
     expect(await go('NG-OLD', 'cancel')).toEqual([409, 'past']);
+    at('NG-OLD').date = new Date(Date.now() - 1.5 * H); // el barco esperó y no salió: todavía se puede cancelar
+    expect((await go('NG-OLD', 'cancel'))[0]).toBe(200);
+    state.events = [];
     expect(await go('NG-OFF', 'confirm')).toEqual([409, 'cancelled']);
     expect(state.events).toEqual([]);
   });
@@ -76,6 +79,12 @@ describe('confirmar o cancelar (/api/internal/bookings)', () => {
     expect(await mayDecideBooking({ role: 'OPERATOR_AGENCY', userId: 3, operatorId: 'op-A' }, 'op-B')).toBe(false);
     expect(await mayDecideBooking({ role: 'SUPPORT', userId: 9 }, 'op-B')).toBe(true);
   });
+});
+
+it('el correo de confirmación dice a qué hora llegar y cuándo cierra el check-in', () => {
+  const html = guestBookingConfirmed({ bookingCode: 'NG-1', experienceTitle: 'Escuna', guestName: 'Ana', guestEmail: 'a@x.com', guests: 2, date: new Date('2026-12-28T12:00:00Z'), timeZone: 'America/Sao_Paulo', operatorName: 'Mar', operatorEmail: 'o@x.com', meetingPoint: null, reason: null, voucherUrl: 'https://s', reviewUrl: 'https://s', panelUrl: 'https://p', lang: 'pt' }).html;
+  expect(html).toContain('Chegue às 08:30.');
+  expect(html).toContain('fecha às 09:15');
 });
 
 describe('estado con el que nace una reserva', () => {
