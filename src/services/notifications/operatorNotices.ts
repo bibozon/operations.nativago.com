@@ -17,7 +17,7 @@ async function send(mail: RenderedMail, tag: string): Promise<boolean> {
   // Sin proveedor configurado sendEmail omite en silencio: eso NO es «enviado».
   if (!isEmailConfigured()) return false;
   try {
-    await sendEmail({ from: process.env.EMAIL_FROM ?? 'NativaGo <noreply@nativago.com>', to: mail.to, subject: mail.subject, html: mail.html });
+    await sendEmail({ to: mail.to, subject: mail.subject, html: mail.html });
     return true;
   } catch (error) {
     console.error(`[operatorNotices] ${tag} no se envió:`, error instanceof Error ? error.message : error);

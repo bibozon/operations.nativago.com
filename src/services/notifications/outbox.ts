@@ -212,7 +212,6 @@ export async function processOutbox(opts: { limit?: number; bookingId?: number }
 
       const mail = render(row.event, row.recipientRole, data);
       await sendEmail({
-        from: process.env.EMAIL_FROM ?? 'NativaGo <noreply@nativago.com>',
         to: mail.to,
         subject: mail.subject,
         html: mail.html,
