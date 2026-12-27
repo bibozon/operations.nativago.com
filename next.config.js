@@ -7,6 +7,8 @@ const nextConfig = {
   // falta cambiar las rutas internas (/admin/bookings sigue siendo
   // /admin/bookings en el codigo; el navegador la ve en /cms/admin/bookings).
   basePath: '/cms',
+  // pdfkit lee sus tipografías (data/*.afm) de su propia carpeta: empaquetado no las encuentra (P24).
+  experimental: { serverComponentsExternalPackages: ['pdfkit'] },
   // Expone el mismo basePath al cliente para que fetch() (que, a diferencia
   // de <Link>/router.push, Next.js NO reescribe automáticamente) pueda
   // anteponerlo vía src/lib/apiPath.ts.

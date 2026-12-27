@@ -144,7 +144,7 @@ const db: any = {
     },
   },
   // Registro de operador (services/operator/signup.ts)
-  country: { async findFirst({ where }: any) { return (state.countries ?? []).find((c: any) => c.domainSlug === where.domainSlug) ?? null; } },
+  country: { async findUnique({ where }: any) { return (state.countries ?? []).find((c: any) => c.id === where.id) ?? null; }, async findFirst({ where }: any) { return (state.countries ?? []).find((c: any) => c.domainSlug === where.domainSlug) ?? null; } },
   city: {
     async findUnique({ where }: any) { return (state.cities ?? []).find((c: any) => c.id === where.id) ?? null; },
     async findMany({ where }: any) { return (state.cities ?? []).filter((c: any) => c.countryId === where.countryId).map(({ id, name }: any) => ({ id, name })); },

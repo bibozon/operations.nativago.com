@@ -4,7 +4,7 @@ import { state } from './fakes/db';
 
 const contract = vi.hoisted(() => ({ fail: false, calls: [] as string[] }));
 vi.mock('@/services/operator/contract', () => ({
-  generateOperatorContract: async (id: string) => { contract.calls.push(id); if (contract.fail) throw new Error('blob'); },
+  buildOperatorContract: async (id: string) => { contract.calls.push(id); if (contract.fail) throw new Error('pdf'); return { ok: true }; },
 }));
 
 const { GET: listOps, POST: actOp } = await import('@/app/api/internal/admin/operators/route');

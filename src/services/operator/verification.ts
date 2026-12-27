@@ -3,8 +3,9 @@
 import { requestSiteRebuild } from '@/services/site/rebuild';
 import type { VerificationStatus } from '@prisma/client';
 import prisma from '@/lib/db';
+import { isValidBrIdentity } from '@/lib/brDocuments';
 import { getOperatorReviewState, type OperatorReviewState } from '@/lib/operatorStatus';
-import { generateOperatorContract } from '@/services/operator/contract';
+import { buildOperatorContract } from '@/services/operator/contract';
 import { notifyOperatorVerification } from '@/services/notifications/operatorNotices';
 
 export const VERIFICATION_ACTIONS = ['approve', 'reject', 'request_info', 'suspend', 'mark_pending', 'reactivate'] as const;
@@ -44,7 +45,8 @@ export async function applyVerification(args: { operatorId: string; action: Veri
   if (args.action !== 'approve') return { ok: true, status, emailSent: await notify() };
   let contractGenerated = true;
   try {
-    await generateOperatorContract(op.id);
+    // El termo se arma al pedirlo; aquí solo se comprueba que ya se puede emitir, para avisar a tiempo si no.
+    contractGenerated = (await buildOperatorContract(op.id)).ok;
   } catch (e) {
     console.error('Failed to generate operator contract for', op.id, e);
     contractGenerated = false;
@@ -61,6 +63,8 @@ export interface OperatorForReview {
   city: string | null;
   verificationStatus: VerificationStatus;
   reviewState: OperatorReviewState;
+  /** CPF/CNPJ con dígitos correctos (Brasil); null si no aplica. No prueba que exista: es un aviso para quien revisa. */
+  identityValid: boolean | null;
   missingDocuments: string[];
   documents: { label: string; value: string }[];
   licenseNumber: string | null;
@@ -76,7 +80,7 @@ export async function listOperatorsForReview(filter: 'review' | 'all'): Promise<
       where: filter === 'review' ? { verificationStatus: { in: ['DRAFT', 'PENDING', 'INFO_NEEDED'] } } : {},
       orderBy: { createdAt: 'desc' },
       take: 300,
-      include: { documents: { include: { documentType: true } }, city: { select: { name: true } } },
+      include: { documents: { include: { documentType: true } }, city: { select: { name: true } }, country: { select: { code: true } } },
     }),
     prisma.documentType.findMany(),
   ]);
@@ -85,7 +89,7 @@ export async function listOperatorsForReview(filter: 'review' | 'all'): Promise<
     const review = getOperatorReviewState(op, required, op.documents);
     return {
       id: op.id, name: op.name, type: op.type, email: op.email, phone: op.phone, city: op.city?.name ?? null,
-      verificationStatus: op.verificationStatus, reviewState: review.state, missingDocuments: review.missingDocumentLabels,
+      verificationStatus: op.verificationStatus, reviewState: review.state, identityValid: op.country?.code === 'BR' ? isValidBrIdentity(op.type, op.licenseNumber ?? '') : null, missingDocuments: review.missingDocumentLabels,
       documents: op.documents.map((d) => ({ label: d.documentType.label, value: d.value })),
       licenseNumber: op.licenseNumber, hasLicenseDocument: Boolean(op.licenseDocument), reviewNotes: op.reviewNotes,
       createdAt: op.createdAt.toISOString(),

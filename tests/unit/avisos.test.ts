@@ -7,7 +7,7 @@ vi.mock('@/lib/mailer', () => ({
   isEmailConfigured: () => true,
   sendEmail: async (m: any) => { if (mailFails) throw new Error('resend caído'); sent.push(m); },
 }));
-vi.mock('@/services/operator/contract', () => ({ generateOperatorContract: async () => 'https://blob.test/contrato.pdf' }));
+vi.mock('@/services/operator/contract', () => ({ buildOperatorContract: async () => ({ ok: true }) }));
 
 const T = await import('@/services/notifications/emailTemplates');
 const { reviewSendAt } = await import('@/services/booking/transitions');

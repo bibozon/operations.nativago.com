@@ -4,6 +4,7 @@
 // Crea en una transacción: User (OPERATOR_FREELANCE | OPERATOR_AGENCY, contraseña bcrypt 12) + Operator
 // (verificationStatus DRAFT: NativaGo lo revisa antes de publicar) + OperatorMember ADMIN + documentos por país.
 import bcrypt from 'bcryptjs';
+import { isValidBrIdentity } from '@/lib/brDocuments';
 import prisma from '@/lib/db';
 import { operatorTypeFromPrestadorTipo, type PrestadorTipo } from '@/lib/operatorRegistration';
 
@@ -12,7 +13,7 @@ export const OPERATOR_PASSWORD_MAX = 200;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MAX_TEXT = 200;
 
-export type OperatorSignupError = 'required' | 'password' | 'city' | 'email' | 'email_taken';
+export type OperatorSignupError = 'required' | 'password' | 'city' | 'email' | 'email_taken' | 'identity';
 
 export type OperatorSignupInput = {
   prestadorTipo: PrestadorTipo;
@@ -82,6 +83,10 @@ export async function createOperatorAccount(
 ): Promise<{ ok: true; created: CreatedOperator } | { ok: false; error: OperatorSignupError }> {
   const city = await prisma.city.findUnique({ where: { id: input.cityId }, select: { countryId: true } });
   if (!city?.countryId) return { ok: false, error: 'city' };
+
+  // Brasil: CPF o CNPJ con dígitos verificadores correctos (nivel 1; que exista y sea suyo lo confirma el equipo).
+  const country = await prisma.country.findUnique({ where: { id: city.countryId }, select: { code: true } });
+  if (country?.code === 'BR' && !isValidBrIdentity(operatorTypeFromPrestadorTipo(input.prestadorTipo), input.identityDocumentNumber)) return { ok: false, error: 'identity' };
 
   const existing = await prisma.user.findUnique({ where: { email: input.email } });
   if (existing) return { ok: false, error: 'email_taken' };

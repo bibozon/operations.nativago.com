@@ -51,6 +51,7 @@ export async function registerOperator(
 
   const result = await createOperatorAccount(parsed.input);
   if (!result.ok) {
+    if (result.error === 'identity') return { error: 'CPF ou CNPJ inválido: confira os números.' };
     if (result.error === 'city') return { error: err.city };
     if (result.error === 'email_taken') return { error: err.email };
     return { error: err.required };

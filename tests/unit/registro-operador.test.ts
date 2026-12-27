@@ -21,7 +21,7 @@ const valid = {
   phone: '+55 22 99999-0000',
   password: 'senha-segura-1',
   cityId: 'c-buzios',
-  identityDocumentNumber: '123.456.789-00',
+  identityDocumentNumber: '529.982.247-25',
   liabilityAccepted: true,
   documents: { dt1: 'BR-12345', otro: 'x' },
 };
