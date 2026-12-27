@@ -20,6 +20,8 @@ class CapacityError extends Error {
   }
 }
 
+class NoDepartureError extends Error {}
+
 class OverlapError extends Error {
   constructor(public conflictTitle: string, public conflictDate: Date) {
     super('Schedule overlap');
@@ -156,6 +158,7 @@ export async function POST(req: NextRequest) {
         timeZone: safeTimeZone(exp.country?.timezone?.ianaName),
         baseCapacity: exp.capacity,
       });
+      if (usage.departure === 'none') throw new NoDepartureError();
       if (usage.bookable !== null && safeGuests > usage.bookable) {
         throw new CapacityError(usage.bookable);
       }
@@ -234,6 +237,9 @@ export async function POST(req: NextRequest) {
       return created;
     });
   } catch (error) {
+    if (error instanceof NoDepartureError) {
+      return NextResponse.json({ error: 'No hay salida a esa hora. Elige uno de los horarios publicados.', code: 'no_departure' }, { status: 409 });
+    }
     if (error instanceof CapacityError) {
       return NextResponse.json(
         {

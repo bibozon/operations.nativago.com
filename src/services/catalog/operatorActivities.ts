@@ -7,12 +7,14 @@
 //  - Una actividad RECHAZADA que se corrige vuelve sola a revisión (PENDING). Una publicada sigue publicada; el
 //    cambio queda en el historial (riesgo R-ACT1: ver diseño).
 //  - Horarios en la zona del país de la actividad (America/Sao_Paulo en el piloto), nunca en la del servidor.
-//  - No se quita un horario si el cupo que queda ese día es menor que las personas ya reservadas.
+//  - Quien publica horarios vende SOLO esas salidas; quien nunca publicó, cualquier hora con el cupo del día.
+//  - No se quita un horario si tiene personas reservadas a esa hora, ni si el cupo que queda ese día es menor que las personas ya reservadas.
 import prisma from '@/lib/db';
 import type { AuditActor } from '@/lib/auditLog';
 import { dayWindowIn, localDateIn, localDayStartIn, localInstantIn, localTimeIn, safeTimeZone } from '@/lib/dayWindow';
 import { uploadPhoto, type PhotoError } from '@/lib/photo';
 import { lastReviewNotes } from '@/services/catalog/activityReview';
+import { sameDeparture, usesSchedule } from '@/services/booking/capacity';
 import { activityKey } from '@/services/catalog/repeated';
 import { createExperience, setExperienceStatus, updateExperience } from '@/services/catalog/cms';
 
@@ -29,6 +31,8 @@ export interface ActivityInput {
 }
 
 export interface ActivityView extends ActivityInput {
+  /** Venta por horarios: `none` = nunca publicó (vale el cupo del día), `open` = tiene salidas, `ended` = se le acabaron: no vende. */
+  schedule: 'none' | 'open' | 'ended'; lastDeparture: string | null;
   id: string; status: string; images: string[]; meetingPointPhoto: string | null; cityName: string; categoryName: string; categorySlug: string; reviewNote: string | null; updatedAt: string | null;
 }
 
@@ -61,8 +65,9 @@ async function operatorOf(operatorId: string) {
 const ownActivity = (operatorId: string, id: string) =>
   ID_RE.test(id) ? prisma.experience.findFirst({ where: { id, operatorId }, include: { city: { select: { name: true } }, category: { select: { name: true, slug: true } }, country: { select: { timezone: { select: { ianaName: true } } } } } }) : Promise.resolve(null);
 
-function view(e: any, reviewNote: string | null = null): ActivityView {
+function view(e: any, reviewNote: string | null = null, last: Date | null = null, now = new Date(), tz = 'America/Sao_Paulo'): ActivityView {
   return {
+    schedule: last ? (last > now ? 'open' : 'ended') : 'none', lastDeparture: last ? localDateIn(last, tz) : null,
     id: e.id, title: e.title, description: e.description, price: e.price, durationMinutes: e.durationMinutes, capacity: e.capacity,
     cityId: e.cityId, categoryId: e.categoryId, meetingPoint: e.meetingPoint ?? null, meetingPointPhoto: e.meetingPointPhoto ?? null,
     status: e.status, images: e.images ?? [], cityName: e.city?.name ?? '', categoryName: e.category?.name ?? '', categorySlug: e.category?.slug ?? '', reviewNote,
@@ -86,17 +91,20 @@ async function isRepeated(operatorId: string, title: string, cityId: string, exc
 export async function listActivities(operatorId: string) {
   const op = await operatorOf(operatorId);
   if (!op) return null;
-  const [activities, cities, categories] = await Promise.all([
+  const [activities, cities, categories, lasts] = await Promise.all([
     prisma.experience.findMany({ where: { operatorId }, orderBy: { createdAt: 'desc' }, include: { city: { select: { name: true } }, category: { select: { name: true, slug: true } } } }),
     op.countryId ? prisma.city.findMany({ where: { countryId: op.countryId }, orderBy: { name: 'asc' }, select: { id: true, name: true } }) : Promise.resolve([]),
     prisma.category.findMany({ orderBy: { name: 'asc' }, select: { id: true, name: true, slug: true } }),
+    prisma.availabilitySlot.groupBy({ by: ['experienceId'], where: { experience: { operatorId } }, _max: { startTime: true } }),
   ]);
+  const lastOf = new Map(lasts.map((l) => [l.experienceId, l._max.startTime]));
+  const tz = safeTimeZone(op.country?.timezone?.ianaName);
   const notes = await lastReviewNotes(activities.filter((a) => a.status === 'REJECTED').map((a) => a.id));
   return {
     operator: { id: op.id, name: op.name, approved: op.verificationStatus === 'APPROVED' },
     currency: op.country?.defaultCurrency?.code ?? 'BRL',
-    timeZone: safeTimeZone(op.country?.timezone?.ianaName),
-    activities: activities.map((a) => view(a, notes.get(a.id) ?? null)), cities, categories,
+    timeZone: tz,
+    activities: activities.map((a) => view(a, notes.get(a.id) ?? null, lastOf.get(a.id) ?? null, new Date(), tz)), cities, categories,
   };
 }
 
@@ -161,25 +169,42 @@ export interface SlotView { id: string; date: string; time: string; capacity: nu
 export interface DayView { date: string; slots: SlotView[]; capacity: number; booked: number }
 
 /** Horarios y reservas de los próximos `days` días (máx. 120), agrupados por fecha local. */
-export async function listSlots(operatorId: string, id: string, now: Date, days = 60): Promise<{ ok: true; timeZone: string; baseCapacity: number; days: DayView[] } | { ok: false; error: ActivityError }> {
+export async function listSlots(operatorId: string, id: string, now: Date, days = 60): Promise<{ ok: true; timeZone: string; baseCapacity: number; scheduled: boolean; days: DayView[] } | { ok: false; error: ActivityError }> {
   const exp = await ownActivity(operatorId, id);
   if (!exp) return { ok: false, error: 'not_found' };
   const tz = safeTimeZone(exp.country?.timezone?.ianaName);
   const from = dayWindowIn(now, tz).start;
   const until = new Date(from.getTime() + Math.min(Math.max(days, 1), 120) * 86_400_000);
-  const [slots, bookings] = await Promise.all([
+  const [slots, bookings, scheduled] = await Promise.all([
     prisma.availabilitySlot.findMany({ where: { experienceId: id, date: { gte: from, lt: until } }, orderBy: { startTime: 'asc' } }),
     prisma.booking.findMany({ where: { experienceId: id, date: { gte: from, lt: until }, status: { not: 'CANCELLED' } }, select: { date: true, guests: true } }),
+    usesSchedule(prisma, id),
   ]);
   const byDay = new Map<string, DayView>();
   const day = (d: string) => byDay.get(d) ?? byDay.set(d, { date: d, slots: [], capacity: 0, booked: 0 }).get(d)!;
   for (const s of slots) { const d = day(localDateIn(new Date(s.startTime), tz)); d.slots.push({ id: s.id, date: d.date, time: localTimeIn(new Date(s.startTime), tz), capacity: s.capacity }); d.capacity += s.capacity; }
   for (const b of bookings) day(localDateIn(new Date(b.date), tz)).booked += b.guests;
-  for (const d of byDay.values()) if (d.slots.length === 0) d.capacity = exp.capacity;
-  return { ok: true, timeZone: tz, baseCapacity: exp.capacity, days: [...byDay.values()].sort((a, b) => a.date.localeCompare(b.date)) };
+  for (const d of byDay.values()) if (d.slots.length === 0) d.capacity = scheduled ? 0 : exp.capacity;
+  return { ok: true, timeZone: tz, baseCapacity: exp.capacity, scheduled, days: [...byDay.values()].sort((a, b) => a.date.localeCompare(b.date)) };
 }
 
-export async function addSlot(operatorId: string, id: string, raw: Record<string, unknown>, now: Date): Promise<{ ok: true; slot: SlotView } | { ok: false; error: ActivityError }> {
+/** Tope de una repetición: medio año. */
+export const MAX_REPEAT_DAYS = 184;
+
+/** Fechas AAAA-MM-DD entre dos días (incluidos) que caen en esos días de la semana (0 = domingo). null si no son válidas. */
+export function repeatDates(from: string, until: string, weekdays: unknown): string[] | null {
+  const utc = (d: string) => (/^\d{4}-\d{2}-\d{2}$/.test(d) ? Date.parse(`${d}T00:00:00Z`) : NaN);
+  const [a, b] = [utc(from), utc(until)];
+  if (!Number.isFinite(a) || !Number.isFinite(b) || b < a || (b - a) / 86_400_000 > MAX_REPEAT_DAYS) return null;
+  if (!Array.isArray(weekdays) || weekdays.length === 0 || weekdays.some((w) => !Number.isInteger(w) || w < 0 || w > 6)) return null;
+  const out: string[] = [];
+  for (let t = a; t <= b; t += 86_400_000) if (weekdays.includes(new Date(t).getUTCDay())) out.push(new Date(t).toISOString().slice(0, 10));
+  return out;
+}
+
+/** Agrega un horario o, con `until` y `weekdays`, la misma hora en varios días. Los que ya existen se dejan como están. */
+export async function addSlot(operatorId: string, id: string, raw: Record<string, unknown>, now: Date):
+  Promise<{ ok: true; slot: SlotView; added?: number; skipped?: number } | { ok: false; error: ActivityError }> {
   const exp = await ownActivity(operatorId, id);
   if (!exp) return { ok: false, error: 'not_found' };
   const tz = safeTimeZone(exp.country?.timezone?.ianaName);
@@ -189,6 +214,15 @@ export async function addSlot(operatorId: string, id: string, raw: Record<string
   const dayStart = localDayStartIn(date, tz);
   const startTime = localInstantIn(date, time, tz);
   if (!dayStart || !startTime || !Number.isInteger(capacity) || capacity < 1 || capacity > MAX_SLOT_CAPACITY) return { ok: false, error: 'invalid' };
+  if (raw.until !== undefined) {
+    const dates = repeatDates(date, String(raw.until), raw.weekdays);
+    if (!dates?.length) return { ok: false, error: 'invalid' };
+    const data = dates.map((d) => ({ experienceId: id, date: localDayStartIn(d, tz)!, startTime: localInstantIn(d, time, tz)!, capacity })).filter((x) => x.startTime > now);
+    if (!data.length) return { ok: false, error: 'slot_past' };
+    const { count } = await prisma.availabilitySlot.createMany({ data, skipDuplicates: true });
+    if (count === 0) return { ok: false, error: 'slot_exists' };
+    return { ok: true, slot: { id: '', date: localDateIn(data[0].startTime, tz), time, capacity }, added: count, skipped: data.length - count };
+  }
   if (startTime.getTime() <= now.getTime()) return { ok: false, error: 'slot_past' };
   try {
     const s = await prisma.availabilitySlot.create({ data: { experienceId: id, date: dayStart, startTime, capacity } });
@@ -207,15 +241,40 @@ export async function removeSlot(operatorId: string, id: string, slotId: string)
     const slot = await tx.availabilitySlot.findFirst({ where: { id: slotId, experienceId: id } });
     if (!slot) return { ok: false as const, error: 'not_found' as const };
     const { start, end } = dayWindowIn(new Date(slot.startTime), tz);
-    const [daySlots, booked] = await Promise.all([
+    const [daySlots, bookings, any] = await Promise.all([
       tx.availabilitySlot.findMany({ where: { experienceId: id, date: { gte: start, lt: end } } }),
-      tx.booking.aggregate({ _sum: { guests: true }, where: { experienceId: id, date: { gte: start, lt: end }, status: { not: 'CANCELLED' } } }),
+      tx.booking.findMany({ where: { experienceId: id, date: { gte: start, lt: end }, status: { not: 'CANCELLED' } }, select: { date: true, guests: true } }),
+      tx.availabilitySlot.findFirst({ where: { experienceId: id, NOT: { id: slotId } }, select: { id: true } }),
     ]);
+    // Personas que ya reservaron ESA salida: se quedarían sin ella.
+    const here = bookings.reduce((n, b) => n + (sameDeparture(new Date(b.date), new Date(slot.startTime)) ? b.guests : 0), 0);
+    if (here > 0) return { ok: false as const, error: 'has_bookings' as const, booked: here };
     const others = daySlots.filter((s) => s.id !== slotId);
-    const left = others.length > 0 ? others.reduce((n, s) => n + s.capacity, 0) : exp.capacity;
-    const b = booked._sum.guests ?? 0;
-    if (b > 0 && left > 0 && left < b) return { ok: false as const, error: 'has_bookings' as const, booked: b };
+    // Sin otros horarios en ningún día, la actividad vuelve a vender por cupo diario (0 = sin límite).
+    const left = others.length > 0 || any ? others.reduce((n, s) => n + s.capacity, 0) : exp.capacity || Infinity;
+    const b = bookings.reduce((n, x) => n + x.guests, 0);
+    if (b > 0 && left < b) return { ok: false as const, error: 'has_bookings' as const, booked: b };
     await tx.availabilitySlot.delete({ where: { id: slotId } });
     return { ok: true as const };
+  }, { isolationLevel: 'Serializable' });
+}
+
+/** Quita una salida y todas las siguientes a esa misma hora. Las que ya tienen reservas se conservan y se informan. */
+export async function removeSlotsFrom(operatorId: string, id: string, slotId: string): Promise<{ ok: true; removed: number; kept: number } | { ok: false; error: ActivityError }> {
+  const exp = await ownActivity(operatorId, id);
+  if (!exp || !ID_RE.test(slotId)) return { ok: false, error: 'not_found' };
+  const tz = safeTimeZone(exp.country?.timezone?.ianaName);
+  return prisma.$transaction(async (tx) => {
+    const first = await tx.availabilitySlot.findFirst({ where: { id: slotId, experienceId: id } });
+    if (!first) return { ok: false as const, error: 'not_found' as const };
+    const time = localTimeIn(new Date(first.startTime), tz);
+    const [following, bookings] = await Promise.all([
+      tx.availabilitySlot.findMany({ where: { experienceId: id, date: { gte: first.date } }, select: { id: true, startTime: true } }),
+      tx.booking.findMany({ where: { experienceId: id, date: { gte: first.startTime }, status: { not: 'CANCELLED' } }, select: { date: true } }),
+    ]);
+    const same = following.filter((s) => localTimeIn(new Date(s.startTime), tz) === time);
+    const free = same.filter((s) => !bookings.some((b) => sameDeparture(new Date(b.date), new Date(s.startTime))));
+    await tx.availabilitySlot.deleteMany({ where: { id: { in: free.map((s) => s.id) } } });
+    return { ok: true as const, removed: free.length, kept: same.length - free.length };
   }, { isolationLevel: 'Serializable' });
 }

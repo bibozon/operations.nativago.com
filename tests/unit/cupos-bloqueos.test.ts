@@ -106,8 +106,14 @@ describe('cada salida tiene su propio cupo (dos horarios el mismo día)', () => 
     expect((await reserve(MORNING, 2)).status).toBe(409);
     expect((await reserve(EVENING, 10)).status).toBe(201);
   });
-  it('una hora que no es de ninguna salida sigue limitada por el cupo del día', async () => {
-    expect((await reserve('2026-12-27T14:30:00.000Z', 20)).status).toBe(201);
+  it('quien publica horarios vende solo esas salidas: ni otra hora, ni otro día, ni cuando se le acaban', async () => {
+    const wrong = await reserve('2026-12-27T14:30:00.000Z', 1);
+    expect([wrong.status, (await wrong.json()).code]).toEqual([409, 'no_departure']);
+    expect((await reserve('2027-02-10T12:00:00.000Z', 1)).status).toBe(409);
+  });
+  it('quien nunca publicó sigue vendiendo cualquier hora con el cupo del día', async () => {
+    state.availabilitySlots = [];
+    expect((await reserve('2026-12-27T14:30:00.000Z', 10)).status).toBe(201);
     expect((await reserve(MORNING, 1)).status).toBe(409);
   });
 });

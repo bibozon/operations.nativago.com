@@ -5,7 +5,7 @@ import { state } from './fakes/db';
 const put = vi.fn(async (path: string) => ({ url: `https://blob.test/${path}` }));
 vi.mock('@vercel/blob', () => ({ put: (path: string) => put(path) }));
 
-const { parseActivityInput, listActivities, createActivity, updateActivity, addPhoto, setPhotos, listSlots, addSlot, removeSlot } = await import('@/services/catalog/operatorActivities');
+const { parseActivityInput, listActivities, createActivity, updateActivity, addPhoto, setPhotos, listSlots, addSlot, removeSlot, removeSlotsFrom, repeatDates } = await import('@/services/catalog/operatorActivities');
 const { sniffPhotoType, uploadPhoto } = await import('@/lib/photo');
 const { localInstantIn, localDayStartIn } = await import('@/lib/dayWindow');
 const list = await import('@/app/api/internal/activities/route');
@@ -102,12 +102,33 @@ describe('actividades del operador', () => {
     expect(await addSlot('opA', id, { date: '2027-01-10', time: '09:00', capacity: 8 }, now)).toEqual({ ok: false, error: 'slot_exists' });
     expect(await addSlot('opA', id, { date: '2027-01-05', time: '11:00', capacity: 8 }, now)).toEqual({ ok: false, error: 'slot_past' });
     expect(await addSlot('opA', id, { date: '2027-01-11', time: '09:00', capacity: 51 }, now)).toEqual({ ok: false, error: 'invalid' });
-    state.bookings.push({ id: 1, experienceId: id, date: new Date('2027-01-10T13:00:00Z'), guests: 7, status: 'CONFIRMED' });
+    state.bookings.push({ id: 1, experienceId: id, date: new Date('2027-01-10T12:00:00Z'), guests: 7, status: 'CONFIRMED' });
     const view = await listSlots('opA', id, now);
     expect(view).toMatchObject({ ok: true, days: [{ date: '2027-01-10', capacity: 14, booked: 7, slots: [{ time: '09:00' }, { time: '14:00' }] }] });
     expect(await removeSlot('opA', id, s1.slot.id)).toEqual({ ok: false, error: 'has_bookings', booked: 7 });
     expect(await removeSlot('opA', id, s2.slot.id)).toEqual({ ok: true });
     expect(await removeSlot('opP', id, s1.slot.id)).toEqual({ ok: false, error: 'not_found' });
+  });
+  it('repite un horario por semanas, sin duplicar los que ya existen, y avisa cuándo se acaban', async () => {
+    const r = await createActivity('opA', GOOD, ACTOR);
+    if (!r.ok) throw new Error();
+    const id = r.activity.id;
+    const now = new Date('2027-01-05T15:00:00Z'); // martes
+    expect(repeatDates('2027-01-05', '2027-01-18', [6, 0])).toEqual(['2027-01-09', '2027-01-10', '2027-01-16', '2027-01-17']);
+    expect([repeatDates('2027-01-05', '2028-01-05', [1]), repeatDates('2027-01-05', '2027-01-04', [1]), repeatDates('2027-01-05', '2027-01-06', [])]).toEqual([null, null, null]);
+    await addSlot('opA', id, { date: '2027-01-09', time: '09:00', capacity: 5 }, now);
+    const rep = { date: '2027-01-05', until: '2027-01-18', weekdays: [0, 6], time: '09:00', capacity: 8 };
+    expect(await addSlot('opA', id, rep, now)).toMatchObject({ ok: true, added: 3, skipped: 1 });
+    expect(state.availabilitySlots.find((s: any) => s.startTime.toISOString() === '2027-01-09T12:00:00.000Z').capacity).toBe(5);
+    expect(await addSlot('opA', id, rep, now)).toEqual({ ok: false, error: 'slot_exists' });
+    const list = await listActivities('opA');
+    expect(list!.activities.find((a) => a.id === id)).toMatchObject({ lastDeparture: '2027-01-17' });
+    // Quitar «esta y las siguientes»: la que tiene reserva se queda.
+    state.bookings.push({ id: 9, experienceId: id, date: new Date('2027-01-16T12:00:00Z'), guests: 2, status: 'CONFIRMED' });
+    const from = state.availabilitySlots.find((x: any) => x.startTime.toISOString() === '2027-01-10T12:00:00.000Z').id;
+    expect(await removeSlotsFrom('opP', id, from)).toEqual({ ok: false, error: 'not_found' });
+    expect(await removeSlotsFrom('opA', id, from)).toEqual({ ok: true, removed: 2, kept: 1 });
+    expect(state.availabilitySlots.filter((x: any) => x.experienceId === id)).toHaveLength(2);
   });
 });
 

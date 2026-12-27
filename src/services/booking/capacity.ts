@@ -15,6 +15,11 @@ export interface DayUsage {
   remaining: number | null;
   /** Lo que se puede reservar a ESA hora: lo que queda en su salida, sin pasar de lo que queda en el día. null = sin límite. */
   bookable: number | null;
+  /**
+   * ¿A esa hora hay salida? `free` = la actividad nunca publicó horarios: vale cualquier hora con el cupo del día.
+   * `none` = trabaja con horarios y ese no es uno: no se vende (tampoco cuando se le acaban los publicados).
+   */
+  departure: 'published' | 'free' | 'none';
 }
 
 /** Un minuto: dos horas de inicio son la misma salida si coinciden en el minuto. */
@@ -44,14 +49,21 @@ type Tx = Pick<Prisma.TransactionClient, 'availabilitySlot' | 'booking' | 'capac
  */
 export const capacityHoldsEnabled = (env: Record<string, string | undefined> = process.env): boolean => env.CMS_CAPACITY_HOLDS === 'on';
 
+/** ¿La actividad trabaja con horarios? Basta con que haya publicado alguno, aunque ya haya pasado. */
+export async function usesSchedule(tx: Pick<Prisma.TransactionClient, 'availabilitySlot'>, experienceId: string): Promise<boolean> {
+  return (await tx.availabilitySlot.findFirst({ where: { experienceId }, select: { id: true } })) !== null;
+}
+
 export async function dayUsage(
   tx: Tx,
   input: { experienceId: string; at: Date; timeZone: string; baseCapacity: number },
 ): Promise<DayUsage> {
   const { start, end } = dayWindowIn(input.at, input.timeZone);
   const daySlots = await tx.availabilitySlot.findMany({ where: { experienceId: input.experienceId, date: { gte: start, lt: end } } });
+  const slotAt = daySlots.find((s) => sameDeparture(new Date(s.startTime), input.at));
+  const departure = slotAt ? 'published' as const : daySlots.length > 0 || (await usesSchedule(tx, input.experienceId)) ? 'none' as const : 'free' as const;
   const capacity = daySlots.length > 0 ? daySlots.reduce((sum, s) => sum + s.capacity, 0) : input.baseCapacity;
-  if (capacity <= 0) return { start, end, capacity: 0, booked: 0, held: 0, remaining: null, bookable: null };
+  if (capacity <= 0) return { start, end, capacity: 0, booked: 0, held: 0, remaining: null, bookable: null, departure };
 
   const bookings = await tx.booking.findMany({
     where: { experienceId: input.experienceId, date: { gte: start, lt: end }, status: { not: 'CANCELLED' } },
@@ -64,8 +76,6 @@ export async function dayUsage(
   const booked = bookings.reduce((n, b) => n + b.guests, 0);
   const held = holds.reduce((n, h) => n + h.spots, 0);
   const remaining = Math.max(0, capacity - booked - held);
-  // Hora que no es de ninguna salida (sitio viejo, actividades sin horarios): rige solo el cupo del día, como antes.
-  const departure = daySlots.find((s) => sameDeparture(new Date(s.startTime), input.at));
-  const bookable = departure ? Math.min(remaining, seatsLeft(departure, bookings, holds)) : remaining;
-  return { start, end, capacity, booked, held, remaining, bookable };
+  const bookable = slotAt ? Math.min(remaining, seatsLeft(slotAt, bookings, holds)) : departure === 'none' ? 0 : remaining;
+  return { start, end, capacity, booked, held, remaining, bookable, departure };
 }

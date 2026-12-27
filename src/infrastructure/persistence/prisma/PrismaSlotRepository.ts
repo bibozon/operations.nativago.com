@@ -16,7 +16,12 @@ export class PrismaSlotRepository implements SlotRepository {
       orderBy: [{ startTime: 'asc' }],
     });
 
-    if (slots.length === 0) return [];
+    if (slots.length === 0) {
+      // Trabaja con horarios pero ya no le queda ninguno: se envía el último, con 0 lugares. Una lista vacía significa
+      // «sin horarios, cualquier hora», y se venderían días en los que el operador no sale.
+      const last = await prisma.availabilitySlot.findFirst({ where: { experienceId }, orderBy: { startTime: 'desc' } });
+      return last ? [{ id: last.id, experienceId, date: last.date.toISOString().split('T')[0], startTime: last.startTime.toISOString(), capacity: 0 }] : [];
+    }
     // `capacity` = lugares que QUEDAN en esa salida; 0 = agotada (se envía igual: el sitio la muestra como agotada).
     const last = new Date(+slots[slots.length - 1].startTime + 60_000);
     const [bookings, holds] = await Promise.all([

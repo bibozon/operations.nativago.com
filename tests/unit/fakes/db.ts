@@ -24,7 +24,7 @@ const booking = {
         .sort((a: any, b: any) => +new Date(a.date) - +new Date(b.date));
     }
     if (!where?.experienceId || !where?.date?.gte) return [];
-    return state.bookings.filter((x: any) => x.experienceId === where.experienceId && x.status !== 'CANCELLED' && new Date(x.date) >= where.date.gte && new Date(x.date) < where.date.lt);
+    return state.bookings.filter((x: any) => x.experienceId === where.experienceId && x.status !== 'CANCELLED' && new Date(x.date) >= where.date.gte && (!where.date.lt || new Date(x.date) < where.date.lt));
   },
   async create({ data }: any) {
     const b = { id: state.bookings.length + 1000, checkedInAt: null, ...data };
@@ -111,15 +111,27 @@ const db: any = {
   },
   availabilitySlot: {
     async findMany({ where }: any) {
-      return (state.availabilitySlots ?? []).filter((s: any) => s.experienceId === where.experienceId && s.date >= where.date.gte && s.date < where.date.lt)
+      return (state.availabilitySlots ?? []).filter((s: any) => s.experienceId === where.experienceId && s.date >= where.date.gte && (!where.date.lt || s.date < where.date.lt))
         .sort((a: any, b: any) => a.startTime - b.startTime);
     },
-    async findFirst({ where }: any) { return (state.availabilitySlots ?? []).find((s: any) => s.id === where.id && s.experienceId === where.experienceId) ?? null; },
+    async findFirst({ where }: any) { return (state.availabilitySlots ?? []).find((s: any) => (where.id === undefined || s.id === where.id) && s.id !== where.NOT?.id && s.experienceId === where.experienceId) ?? null; },
+    async createMany({ data }: any) {
+      const all = (state.availabilitySlots ??= []);
+      const fresh = data.filter((d: any) => !all.some((s: any) => s.experienceId === d.experienceId && +s.startTime === +d.startTime));
+      for (const d of fresh) all.push({ id: `slot${all.length + 1}`, ...d });
+      return { count: fresh.length };
+    },
+    async groupBy() {
+      const max = new Map<string, Date>();
+      for (const s of state.availabilitySlots ?? []) if (!max.has(s.experienceId) || s.startTime > max.get(s.experienceId)!) max.set(s.experienceId, s.startTime);
+      return [...max].map(([experienceId, startTime]) => ({ experienceId, _max: { startTime } }));
+    },
     async create({ data }: any) {
       const all = (state.availabilitySlots ??= []);
       if (all.some((s: any) => s.experienceId === data.experienceId && +s.date === +data.date && +s.startTime === +data.startTime)) throw Object.assign(new Error('unique'), { code: 'P2002' });
       const s = { id: `slot${all.length + 1}`, ...data }; all.push(s); return s;
     },
+    async deleteMany({ where }: any) { state.availabilitySlots = state.availabilitySlots.filter((s: any) => !where.id.in.includes(s.id)); return {}; },
     async delete({ where }: any) { state.availabilitySlots = state.availabilitySlots.filter((s: any) => s.id !== where.id); return {}; },
   },
   capacityHold: {
