@@ -19,6 +19,8 @@ const CARD_SELECT = {
   capacity: true,
   riskLevel: true,
   createdAt: true,
+  precheckRequired: true,
+  requirements: true,
   category: { select: { id: true, name: true, slug: true, depositRate: true } },
   city: { select: { id: true, name: true, country: true } },
   operator: { select: { id: true, name: true } },

@@ -3,6 +3,7 @@
 // servicio) que llama el panel nuevo de operadores. Si cambia una regla, cambia aquí.
 
 import prisma from '@/lib/db';
+import { precheckView } from '@/lib/precheck';
 import { recordCheckIn, type Actor } from './transitions';
 import { CHECKIN_EARLY_MS, CHECKIN_LATE_MS, scanTime } from './window';
 
@@ -30,9 +31,11 @@ export async function performCheckIn(params: {
         select: {
           title: true,
           operatorId: true,
+          precheckRequired: true,
           operator: { select: { isPioneer: true, firstActivatedBookingDate: true } },
         },
       },
+      precheck: { select: { result: true, clearedGuests: true } },
     },
   });
 
@@ -44,7 +47,11 @@ export async function performCheckIn(params: {
   if (now < booking.date.getTime() - CHECKIN_EARLY_MS) return { ok: false, reason: 'too_early' };
   if (now > booking.date.getTime() + CHECKIN_LATE_MS) return { ok: false, reason: 'expired' };
 
-  const checkIn = await recordCheckIn({ bookingCode: params.bookingCode, actor: params.actor, arrived: params.arrived, at: new Date(now), offline: now !== received });
+  // No bloquea: la decisión final es del instructor, en persona. Pero queda escrito que faltaba el visto bueno.
+  const precheck = precheckView(booking);
+  const note = precheck && precheck.status !== 'cleared' ? 'Sin visto bueno del contacto previo' : null;
+
+  const checkIn = await recordCheckIn({ bookingCode: params.bookingCode, note, actor: params.actor, arrived: params.arrived, at: new Date(now), offline: now !== received });
   if (!checkIn.ok) return { ok: false, reason: checkIn.reason };
 
   // Primera reserva con check-in confirmado de un operador pionero: queda registrada como

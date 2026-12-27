@@ -84,6 +84,7 @@ const db: any = {
   booking,
   user,
   review,
+  bookingPrecheck: { async upsert({ where, create, update }: any) { const b = state.bookings.find((x: any) => x.id === where.bookingId); b.precheck = b.precheck ? { ...b.precheck, ...update } : { ...create }; return b.precheck; } },
   bookingEvent: { async create({ data }: any) { state.events.push(data); } },
   experience: {
     async findUnique({ where }: any) { const e = (state.experiences ?? []).find((x: any) => x.id === where.id); return e ? { ...e } : null; }, // copia, como Prisma

@@ -3,6 +3,7 @@
 // reintentos. Si el proveedor de correo falla o no está configurado, el aviso no
 // se pierde ni rompe la reserva: queda en cola hasta que se pueda enviar.
 
+import { precheckView } from '@/lib/precheck';
 import { amountForArrived, arrivedOf } from '@/lib/arrivals';
 import type { Prisma, PrismaClient } from '@prisma/client';
 import prisma from '@/lib/db';
@@ -21,6 +22,9 @@ import {
   guestCheckedIn,
   type BookingMailData,
   type RenderedMail,
+  guestPrecheckPending,
+  guestPrecheckUpdated,
+  operatorPrecheckPending,
 } from './emailTemplates';
 
 export type OutboxEvent =
@@ -29,6 +33,8 @@ export type OutboxEvent =
   | 'BOOKING_CANCELLED'
   | 'REVIEW_REQUEST'
   | 'BOOKING_REMINDER' // ~24 h antes (lo programa el cron: services/notifications/reminders.ts)
+  | 'PRECHECK_UPDATED' // el operador anotó el resultado del contacto previo (buceo)
+  | 'PRECHECK_PENDING' // falta un día y nadie habló con el viajero
   | 'CHECKED_IN'; // comprobante al viajero en el momento del check-in
 export type OutboxRecipient = 'GUEST' | 'OPERATOR';
 
@@ -90,10 +96,12 @@ async function loadMailData(bookingId: number): Promise<(BookingMailData & { sta
         select: {
           title: true,
           meetingPoint: true,
-          operator: { select: { name: true, email: true } },
+          precheckRequired: true,
+          operator: { select: { name: true, email: true, phone: true } },
           country: { select: { code: true, timezone: { select: { ianaName: true } }, defaultCurrency: { select: { code: true } } } },
         },
       },
+      precheck: { select: { result: true, clearedGuests: true } },
     },
   });
   if (!booking || !booking.bookingCode) return null;
@@ -113,6 +121,9 @@ async function loadMailData(bookingId: number): Promise<(BookingMailData & { sta
     meetingPoint: booking.experience.meetingPoint,
     reason: booking.cancelReason,
     cancelledAt: booking.cancelledAt,
+    precheck: precheckView(booking),
+    guestPhone: booking.customerPhone,
+    operatorPhone: booking.experience.operator.phone ?? null,
     voucherUrl: links.voucherUrl,
     reviewUrl: links.reviewUrl,
     panelUrl: operatorPanelUrl(mvpBase, localDateIn(booking.date, safeTimeZone(booking.experience.country?.timezone.ianaName))),
@@ -143,6 +154,12 @@ function render(event: string, recipient: string, data: BookingMailData): Render
       return guestReviewRequest(data);
     case 'BOOKING_REMINDER:GUEST':
       return guestBookingReminder(data);
+    case 'PRECHECK_UPDATED:GUEST':
+      return guestPrecheckUpdated(data);
+    case 'PRECHECK_PENDING:GUEST':
+      return guestPrecheckPending(data);
+    case 'PRECHECK_PENDING:OPERATOR':
+      return operatorPrecheckPending(data);
     case 'CHECKED_IN:GUEST':
       return guestCheckedIn(data);
     default:
@@ -213,7 +230,7 @@ export async function processOutbox(opts: { limit?: number; bookingId?: number }
       }
 
       // Un recordatorio ya no sirve si la reserva se canceló o si el viajero ya hizo el check-in.
-      if (row.event === 'BOOKING_REMINDER' && (data.status === 'CANCELLED' || data.checkedInAt)) {
+      if ((row.event === 'BOOKING_REMINDER' || row.event === 'PRECHECK_PENDING') && (data.status === 'CANCELLED' || data.checkedInAt)) {
         await prisma.notificationOutbox.update({
           where: { id: row.id },
           data: { status: 'EXPIRED', lastError: data.status === 'CANCELLED' ? 'Reserva cancelada' : 'Check-in ya hecho' },

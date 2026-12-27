@@ -9,3 +9,12 @@ export function isDivingCourse(a: { title: string; categorySlug?: string | null 
   const title = plain(a.title);
   return COURSE.test(title) && (a.categorySlug === 'buceo' || DIVING.test(title));
 }
+
+// Buceo con tanque, no «parada para mergulho» de un paseo (que es nadar) ni snorkel.
+const TANK = /\b(batismo|bautismo|bautizo|fun ?dive|scuba|cilindro|buceo|mergulho (autonomo|noturno|certificado))\b/;
+
+/** ¿Es buceo con tanque? Entonces el contacto previo es obligatorio: el operador no lo puede apagar. */
+export function isDiving(a: { title: string; categorySlug?: string | null }): boolean {
+  const title = plain(a.title);
+  return TANK.test(title) || (a.categorySlug === 'buceo' && !/snorkel/.test(title));
+}

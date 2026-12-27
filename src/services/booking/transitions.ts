@@ -121,6 +121,8 @@ export async function recordCheckIn(params: {
   offline?: boolean;
   /** Personas presentes en total; sin número, todas. */
   arrived?: number | null;
+  /** Se añade al historial (p. ej. «sin contacto previo registrado»). */
+  note?: string | null;
 }): Promise<RecordCheckInResult> {
   const ctx: { notifyId: number | null } = { notifyId: null };
 
@@ -143,7 +145,7 @@ export async function recordCheckIn(params: {
         toStatus: 'CONFIRMED',
         actorRole: params.actor.role,
         actorUserId: params.actor.userId ?? null,
-        reason: [note, params.offline ? `Leído sin señal a las ${(params.at ?? new Date()).toISOString()}; recibido después` : null].filter(Boolean).join('. ') || null,
+        reason: [note, params.note, params.offline ? `Leído sin señal a las ${(params.at ?? new Date()).toISOString()}; recibido después` : null].filter(Boolean).join('. ') || null,
       },
     });
 

@@ -3,6 +3,7 @@
 // si el país de la experiencia es Brasil (piloto), español en cualquier otro caso.
 // TODO: guardar el idioma del viajero en la reserva cuando el Marketplace lo envíe.
 
+import type { PrecheckView } from '@/lib/precheck';
 import { CHECKIN_LATE_MS } from '@/services/booking/window';
 import { LOGO_CID, LOGO_SIZE } from '@/lib/emailLogo';
 
@@ -35,6 +36,10 @@ export interface BookingMailData {
   currency?: string | null;
   /** Cuándo se canceló: con menos de 24 h el aviso al operador dice «de última hora». */
   cancelledAt?: Date | null;
+  /** Contacto previo (buceo): null si la actividad no lo exige. */
+  precheck?: PrecheckView | null;
+  guestPhone?: string | null;
+  operatorPhone?: string | null;
 }
 
 export function langForCountry(countryCode: string | null | undefined): Lang {
@@ -131,13 +136,14 @@ export function operatorNewBooking(d: BookingMailData): RenderedMail {
   const ask = pt
     ? (d.confirmed ? 'Ela já está confirmada e os lugares saíram da venda. Se você não puder atender, cancele no painel e escreva o motivo: o viajante é avisado na hora.' : 'O viajante está esperando a sua resposta: confirme ou cancele no painel.')
     : (d.confirmed ? 'Ya está confirmada y los lugares salieron de la venta. Si no puedes atenderla, cancélala en el panel y escribe el motivo: el viajero recibe el aviso al momento.' : 'El viajero espera tu respuesta: confírmala o cancélala en el panel.');
+  const talk = d.precheck ? amberBox(pt ? 'Fale com o viajante antes da saída' : 'Habla con el viajero antes de la salida', `${pt ? 'Confirme os requisitos e marque o resultado no painel.' : 'Confirma los requisitos y marca el resultado en el panel.'}${waLink(d.guestPhone) ? ` <a href="${waLink(d.guestPhone)}">WhatsApp</a>.` : ''}`) : '';
   const body = pt
     ? `<p>Olá <strong>${esc(d.operatorName)}</strong>,</p>
        <p>Você tem uma nova reserva de <strong>${esc(d.guestName)}</strong>. ${ask}</p>
-       ${detailsBlock(d, labels)}${button(d.panelUrl, 'Abrir painel de reservas')}`
+       ${talk}${detailsBlock(d, labels)}${button(d.panelUrl, 'Abrir painel de reservas')}`
     : `<p>Hola <strong>${esc(d.operatorName)}</strong>,</p>
        <p>Tienes una nueva reserva de <strong>${esc(d.guestName)}</strong>. ${ask}</p>
-       ${detailsBlock(d, labels)}${button(d.panelUrl, 'Abrir panel de reservas')}`;
+       ${talk}${detailsBlock(d, labels)}${button(d.panelUrl, 'Abrir panel de reservas')}`;
   return {
     to: d.operatorEmail,
     subject: d.confirmed
@@ -159,15 +165,69 @@ export function guestBookingConfirmed(d: BookingMailData): RenderedMail {
   const body = pt
     ? `<p>Olá <strong>${esc(d.guestName)}</strong>,</p>
        <p>Boas notícias: a sua reserva foi <strong>confirmada</strong>. Apresente o QR da sua reserva no check-in e pague o valor diretamente ao operador.</p>
-       ${detailsBlock(d, labels)}${arrival(d)}${meeting}${button(d.voucherUrl, 'Abrir QR de check-in')}`
+       ${talkFirst(d)}${detailsBlock(d, labels)}${arrival(d)}${meeting}${button(d.voucherUrl, 'Abrir QR de check-in')}`
     : `<p>Hola <strong>${esc(d.guestName)}</strong>,</p>
        <p>Buenas noticias: tu reserva fue <strong>confirmada</strong>. Presenta el QR de tu reserva en el check-in y paga el valor directamente al operador.</p>
-       ${detailsBlock(d, labels)}${arrival(d)}${meeting}${button(d.voucherUrl, 'Abrir QR de check-in')}`;
+       ${talkFirst(d)}${detailsBlock(d, labels)}${arrival(d)}${meeting}${button(d.voucherUrl, 'Abrir QR de check-in')}`;
   return {
     to: d.guestEmail,
     subject: pt ? `Reserva confirmada — ${d.experienceTitle}` : `Reserva confirmada — ${d.experienceTitle}`,
     html: layout(pt ? 'Reserva confirmada' : 'Reserva confirmada', '#10B981', body, '© 2026 NativaGo'),
   };
+}
+
+/** Un número brasileño escrito sin país («(22) 99999-0000») lleva el 55; con «+» se respeta el que trae. */
+const waLink = (phone: string | null | undefined): string | null => {
+  const raw = (phone ?? '').trim();
+  const local = raw.replace(/\D/g, '');
+  const digits = !raw.startsWith('+') && (local.length === 10 || local.length === 11) ? `55${local}` : local;
+  return digits.length >= 10 && digits.length <= 15 ? `https://wa.me/${digits}` : null;
+};
+const amberBox = (title: string, text: string) => `<div style="background:#FFF7ED;border-radius:10px;padding:12px 16px;margin:0 0 16px"><p style="margin:0;font-weight:700;color:#9A3412">${title}</p><p style="margin:4px 0 0">${text}</p></div>`;
+
+/** «Falta falar com o operador»: en la confirmación y en el aviso de la víspera. */
+function talkFirst(d: BookingMailData): string {
+  if (!d.precheck || d.precheck.status === 'cleared') return '';
+  const wa = waLink(d.operatorPhone);
+  return d.lang === 'pt'
+    ? amberBox('Falta falar com o operador antes da saída', `Ele vai chamar você no WhatsApp para confirmar os requisitos, como idade, experiência, voos próximos e o formulário de saúde do próprio centro. Não envie dados de saúde à NativaGo.${wa ? ` <a href="${wa}">Falar agora</a>.` : ''}`)
+    : amberBox('Falta hablar con el operador antes de la salida', `Te escribirá por WhatsApp para confirmar los requisitos, como edad, experiencia, vuelos cercanos y el formulario de salud del propio centro. No envíes datos de salud a NativaGo.${wa ? ` <a href="${wa}">Hablar ahora</a>.` : ''}`);
+}
+
+// Faltan 24 h o menos y nadie anotó el contacto previo — al viajero.
+export function guestPrecheckPending(d: BookingMailData): RenderedMail {
+  const pt = d.lang === 'pt';
+  const body = `<p>${pt ? 'Olá' : 'Hola'} <strong>${esc(d.guestName)}</strong>,</p>
+    <p>${pt ? `Sua atividade <strong>${esc(d.experienceTitle)}</strong> está chegando e o operador ainda não registrou a conversa com você.` : `Tu actividad <strong>${esc(d.experienceTitle)}</strong> se acerca y el operador todavía no registró la conversación contigo.`}</p>
+    ${talkFirst(d)}${button(d.voucherUrl, pt ? 'Ver minha reserva' : 'Ver mi reserva')}`;
+  const title = pt ? 'Falta falar com o operador' : 'Falta hablar con el operador';
+  return { to: d.guestEmail, subject: `${title} — ${d.experienceTitle}`, html: layout(title, '#FA9008', body, '© 2026 NativaGo') };
+}
+
+// Lo mismo — al operador.
+export function operatorPrecheckPending(d: BookingMailData): RenderedMail {
+  const pt = d.lang === 'pt';
+  const wa = waLink(d.guestPhone);
+  const body = `<p>${pt ? 'Olá' : 'Hola'} <strong>${esc(d.operatorName)}</strong>,</p>
+    <p>${pt ? `Falta pouco para <strong>${esc(d.experienceTitle)}</strong> (reserva ${esc(d.bookingCode)}, ${esc(d.guestName)}) e o contato prévio não foi registrado.` : `Falta poco para <strong>${esc(d.experienceTitle)}</strong> (reserva ${esc(d.bookingCode)}, ${esc(d.guestName)}) y el contacto previo no fue registrado.`}</p>
+    <p>${pt ? 'Fale com o viajante e marque no painel: liberado, precisa de atestado ou não pode.' : 'Habla con el viajero y marca en el panel: liberado, necesita certificado médico o no puede.'}</p>
+    ${wa ? button(wa, pt ? 'Chamar no WhatsApp' : 'Escribir por WhatsApp') : ''}${button(d.panelUrl, pt ? 'Abrir o painel' : 'Abrir el panel')}`;
+  const title = pt ? 'Falta falar com o viajante' : 'Falta hablar con el viajero';
+  return { to: d.operatorEmail, subject: `${title} — ${d.experienceTitle}`, html: layout(title, '#FA9008', body, '© 2026 NativaGo') };
+}
+
+// El operador anotó el resultado — al viajero. Solo el resultado: nunca un motivo de salud.
+export function guestPrecheckUpdated(d: BookingMailData): RenderedMail {
+  const pt = d.lang === 'pt';
+  const ok = d.precheck?.status === 'cleared';
+  const n = d.precheck?.clearedGuests ?? d.guests;
+  const some = ok && n < d.guests ? (pt ? ` Liberadas: ${n} de ${d.guests} pessoas.` : ` Liberadas: ${n} de ${d.guests} personas.`) : '';
+  const text = ok
+    ? (pt ? `<strong>${esc(d.operatorName)}</strong> confirmou que está tudo certo para a sua atividade.${some} A decisão final é do instrutor, no dia.` : `<strong>${esc(d.operatorName)}</strong> confirmó que todo está listo para tu actividad.${some} La decisión final es del instructor, ese día.`)
+    : (pt ? `<strong>${esc(d.operatorName)}</strong> pediu um atestado médico para você participar. Entregue direto ao operador: não envie à NativaGo.` : `<strong>${esc(d.operatorName)}</strong> pidió un certificado médico para que participes. Entrégalo directamente al operador: no lo envíes a NativaGo.`);
+  const title = ok ? (pt ? 'Tudo certo com o operador' : 'Todo listo con el operador') : (pt ? 'O operador pediu um atestado' : 'El operador pidió un certificado');
+  const body = `<p>${pt ? 'Olá' : 'Hola'} <strong>${esc(d.guestName)}</strong>,</p><p>${text}</p>${button(d.voucherUrl, pt ? 'Ver minha reserva' : 'Ver mi reserva')}`;
+  return { to: d.guestEmail, subject: `${title} — ${d.experienceTitle}`, html: layout(title, ok ? '#10B981' : '#FA9008', body, '© 2026 NativaGo') };
 }
 
 /** Motivo de la cancelación, resaltado. */

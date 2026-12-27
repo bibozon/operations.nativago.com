@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/db';
+import { precheckView } from '@/lib/precheck';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -24,10 +25,13 @@ export async function GET(
           images: true,
           meetingPoint: true,
           meetingPointPhoto: true,
+          precheckRequired: true,
+          requirements: true,
           operator: { select: { phone: true } },
         },
       },
       country: { select: { defaultCurrency: { select: { code: true } } } },
+      precheck: { select: { result: true, clearedGuests: true } },
     },
   });
 
@@ -54,5 +58,7 @@ export async function GET(
     operatorPhone: booking.experience.operator.phone,
     // Si hubo check-in (asistencia confirmada): el sitio solo ofrece «avaliar» a quien vino.
     checkedIn: booking.checkedInAt !== null,
+    // Contacto previo del operador (null si la actividad no lo exige). Solo el resultado, nunca datos de salud.
+    precheck: (() => { const v = precheckView(booking); return v ? { ...v, requirements: booking.experience.requirements ?? null } : null; })(),
   });
 }

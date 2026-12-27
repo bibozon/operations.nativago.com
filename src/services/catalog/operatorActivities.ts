@@ -15,7 +15,7 @@ import { dayWindowIn, localDateIn, localDayStartIn, localInstantIn, localTimeIn,
 import { uploadPhoto, type PhotoError } from '@/lib/photo';
 import { lastReviewNotes } from '@/services/catalog/activityReview';
 import { sameDeparture, usesSchedule } from '@/services/booking/capacity';
-import { isDivingCourse } from '@/services/catalog/divingRule';
+import { isDiving, isDivingCourse } from '@/services/catalog/divingRule';
 import { activityKey } from '@/services/catalog/repeated';
 import { createExperience, setExperienceStatus, updateExperience } from '@/services/catalog/cms';
 
@@ -29,6 +29,8 @@ const ID_RE = /^[A-Za-z0-9_-]{1,40}$/;
 export interface ActivityInput {
   title: string; description: string; price: number; durationMinutes: number; capacity: number;
   cityId: string; categoryId: string; meetingPoint: string | null;
+  /** Hablar con el viajero antes de la salida (buceo: siempre) y lo que él lee antes de reservar. */
+  precheckRequired: boolean; requirements: string | null;
 }
 
 export interface ActivityView extends ActivityInput {
@@ -53,6 +55,9 @@ export function parseActivityInput(raw: Record<string, unknown>, partial: boolea
   if (has('cityId')) { typeof raw.cityId === 'string' && ID_RE.test(raw.cityId) ? (value.cityId = raw.cityId) : bad.push('cityId'); }
   if (has('categoryId')) { typeof raw.categoryId === 'string' && ID_RE.test(raw.categoryId) ? (value.categoryId = raw.categoryId) : bad.push('categoryId'); }
   if (has('meetingPoint')) { const m = str(raw.meetingPoint ?? '', 500); value.meetingPoint = m || null; }
+  // Opcionales también al crear: un panel anterior no los envía.
+  if (raw.precheckRequired !== undefined) { typeof raw.precheckRequired === 'boolean' ? (value.precheckRequired = raw.precheckRequired) : bad.push('precheckRequired'); }
+  if (raw.requirements !== undefined) { value.requirements = str(raw.requirements ?? '', 1500) || null; }
   return bad.length ? { ok: false, fields: bad } : { ok: true, value };
 }
 
@@ -71,6 +76,7 @@ function view(e: any, reviewNote: string | null = null, last: Date | null = null
     schedule: last ? (last > now ? 'open' : 'ended') : 'none', lastDeparture: last ? localDateIn(last, tz) : null,
     id: e.id, title: e.title, description: e.description, price: e.price, durationMinutes: e.durationMinutes, capacity: e.capacity,
     cityId: e.cityId, categoryId: e.categoryId, meetingPoint: e.meetingPoint ?? null, meetingPointPhoto: e.meetingPointPhoto ?? null,
+    precheckRequired: e.precheckRequired ?? false, requirements: e.requirements ?? null,
     status: e.status, images: e.images ?? [], cityName: e.city?.name ?? '', categoryName: e.category?.name ?? '', categorySlug: e.category?.slug ?? '', reviewNote,
     updatedAt: e.updatedAt ? new Date(e.updatedAt).toISOString() : null,
   };
@@ -83,10 +89,11 @@ async function checkRefs(countryId: string, v: Partial<ActivityInput>): Promise<
   return null;
 }
 
-/** Cursos de buceo: no se venden aquí (divingRule.ts). */
-async function sellsCourse(title: string, categoryId: string): Promise<boolean> {
+/** Buceo: los cursos no se venden aquí, y lo demás exige contacto previo (divingRule.ts). */
+async function diving(title: string, categoryId: string): Promise<{ course: boolean; tank: boolean }> {
   const c = await prisma.category.findUnique({ where: { id: categoryId }, select: { slug: true } });
-  return isDivingCourse({ title, categorySlug: c?.slug });
+  const a = { title, categorySlug: c?.slug };
+  return { course: isDivingCourse(a), tank: isDiving(a) };
 }
 
 /** El mismo operador no publica dos veces la misma actividad (mismo título y ciudad): confunde y ensucia el catálogo. */
@@ -125,9 +132,10 @@ export async function createActivity(operatorId: string, raw: Record<string, unk
   const refs = await checkRefs(op.countryId, parsed.value);
   if (refs) return { ok: false, error: refs };
   const v = parsed.value as ActivityInput;
-  if (await sellsCourse(v.title, v.categoryId)) return { ok: false, error: 'diving_course' };
+  const dive = await diving(v.title, v.categoryId);
+  if (dive.course) return { ok: false, error: 'diving_course' };
   if (await isRepeated(operatorId, v.title, v.cityId)) return { ok: false, error: 'duplicate' };
-  const created = await createExperience({ ...v, operatorId, images: [] }, actor);
+  const created = await createExperience({ ...v, precheckRequired: dive.tank || v.precheckRequired === true, operatorId, images: [] }, actor);
   const full = await ownActivity(operatorId, created.id);
   return { ok: true, activity: view(full ?? created) };
 }
@@ -143,7 +151,9 @@ export async function updateActivity(operatorId: string, id: string, raw: Record
   if (refs) return { ok: false, error: refs };
   // Solo si cambia el título o la ciudad: una repetida que ya existía se puede seguir editando.
   const title = parsed.value.title ?? existing.title, cityId = parsed.value.cityId ?? existing.cityId;
-  if (await sellsCourse(title, parsed.value.categoryId ?? existing.categoryId)) return { ok: false, error: 'diving_course' };
+  const dive = await diving(title, parsed.value.categoryId ?? existing.categoryId);
+  if (dive.course) return { ok: false, error: 'diving_course' };
+  if (dive.tank) parsed.value.precheckRequired = true;
   if (activityKey(title, cityId) !== activityKey(existing.title, existing.cityId) && (await isRepeated(operatorId, title, cityId, id))) return { ok: false, error: 'duplicate' };
   await updateExperience(id, parsed.value, actor);
   const backToReview = existing.status === 'REJECTED';

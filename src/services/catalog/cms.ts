@@ -68,6 +68,8 @@ export async function createExperience(
     operatorId: string;
     capacity?: number;
     meetingPoint?: string | null;
+    precheckRequired?: boolean;
+    requirements?: string | null;
   },
   actor: AuditActor,
 ) {
@@ -152,6 +154,8 @@ export async function updateExperience(
     meetingPoint: string | null;
     meetingPointPhoto: string | null;
     capacity: number;
+    precheckRequired: boolean;
+    requirements: string | null;
   }>,
   actor: AuditActor,
 ) {
