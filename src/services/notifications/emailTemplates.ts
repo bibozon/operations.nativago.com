@@ -3,6 +3,8 @@
 // si el país de la experiencia es Brasil (piloto), español en cualquier otro caso.
 // TODO: guardar el idioma del viajero en la reserva cuando el Marketplace lo envíe.
 
+import { LOGO_CID, LOGO_SIZE } from '@/lib/emailLogo';
+
 export type Lang = 'es' | 'pt';
 
 export interface BookingMailData {
@@ -47,23 +49,19 @@ function dateLabel(d: BookingMailData): string {
   });
 }
 
+/** Marco de todos los avisos: logo oficial, franja de color según el tipo, título y pie. Mismo diseño que los del panel. */
 function layout(banner: string, bannerColor: string, bodyHtml: string, footer: string): string {
-  return `<!DOCTYPE html>
-<html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
-<body style="margin:0;padding:0;background:#F8FAFC;font-family:system-ui,-apple-system,sans-serif">
-  <div style="max-width:560px;margin:32px auto;background:#fff;border-radius:16px;overflow:hidden;box-shadow:0 4px 24px rgba(0,0,0,0.08)">
-    <div style="background:#0F1117;padding:24px 32px;text-align:center">
-      <span style="font-size:22px;font-weight:900;letter-spacing:-0.03em"><span style="color:#0EAEBC">Nativa</span><span style="color:#FA9008">Go</span></span>
-    </div>
-    <div style="background:${bannerColor};padding:18px 32px;text-align:center">
-      <p style="margin:0;color:#fff;font-size:18px;font-weight:900">${esc(banner)}</p>
-    </div>
-    <div style="padding:32px;color:#334155;font-size:14px;line-height:1.6">${bodyHtml}</div>
-    <div style="background:#F8FAFC;padding:16px 32px;text-align:center;border-top:1px solid #E2E8F0">
-      <p style="margin:0;font-size:11px;color:#94A3B8">${esc(footer)}</p>
-    </div>
-  </div>
-</body></html>`;
+  return `<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light only"></head>
+<body style="margin:0;padding:0;background:#fdfaf4">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#fdfaf4"><tr><td align="center" style="padding:28px 14px">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#ffffff;border:1px solid #e8dfcf;border-radius:18px;font-family:Inter,'Segoe UI',Arial,sans-serif;color:#17292c">
+<tr><td align="center" style="padding:26px 28px 20px"><img src="cid:${LOGO_CID}" width="${LOGO_SIZE.width}" height="${LOGO_SIZE.height}" alt="NativaGo" style="display:block;border:0;font-size:24px;font-weight:800;color:#0b7f8c"></td></tr>
+<tr><td style="height:4px;line-height:4px;font-size:0;background:${bannerColor}">&nbsp;</td></tr>
+<tr><td style="padding:28px 28px 8px"><h1 style="margin:0;font-size:22px;line-height:1.3;color:#17292c">${esc(banner)}</h1></td></tr>
+<tr><td style="padding:0 28px 28px;font-size:16px;line-height:1.6">${bodyHtml}</td></tr>
+<tr><td align="center" style="padding:16px 28px;border-top:1px solid #e8dfcf;font-size:13px;line-height:1.5;color:#5b564d">${esc(footer)}</td></tr>
+</table></td></tr></table></body></html>`;
 }
 
 function detailsBlock(d: BookingMailData, labels: { exp: string; date: string; people: string; code: string }): string {
@@ -76,7 +74,7 @@ function detailsBlock(d: BookingMailData, labels: { exp: string; date: string; p
 }
 
 function button(href: string, text: string): string {
-  return `<div style="text-align:center;margin:24px 0 8px"><a href="${esc(href)}" style="display:inline-block;background:#0EAEBC;color:#fff;font-weight:700;padding:12px 28px;border-radius:12px;text-decoration:none">${esc(text)}</a></div>`;
+  return `<div style="text-align:center;margin:24px 0 8px"><a href="${esc(href)}" style="display:inline-block;background:#f7931e;color:#17292c;font-weight:700;padding:14px 28px;border-radius:12px;text-decoration:none">${esc(text)}</a></div>`;
 }
 
 export interface RenderedMail {
