@@ -112,6 +112,7 @@ async function loadMailData(bookingId: number): Promise<(BookingMailData & { sta
     operatorEmail: booking.experience.operator.email,
     meetingPoint: booking.experience.meetingPoint,
     reason: booking.cancelReason,
+    cancelledAt: booking.cancelledAt,
     voucherUrl: links.voucherUrl,
     reviewUrl: links.reviewUrl,
     panelUrl: operatorPanelUrl(mvpBase, localDateIn(booking.date, safeTimeZone(booking.experience.country?.timezone.ianaName))),

@@ -33,6 +33,8 @@ export interface BookingMailData {
   arrived?: number;
   amountDue?: number;
   currency?: string | null;
+  /** Cuándo se canceló: con menos de 24 h el aviso al operador dice «de última hora». */
+  cancelledAt?: Date | null;
 }
 
 export function langForCountry(countryCode: string | null | undefined): Lang {
@@ -194,6 +196,8 @@ export function guestBookingCancelled(d: BookingMailData): RenderedMail {
 // Reserva cancelada por el viajero o por soporte — al operador.
 export function operatorBookingCancelled(d: BookingMailData): RenderedMail {
   const pt = d.lang === 'pt';
+  const late = !!d.cancelledAt && d.date.getTime() - d.cancelledAt.getTime() < 24 * 3_600_000;
+  const title = late ? (pt ? 'Cancelamento de última hora' : 'Cancelación de última hora') : 'Reserva cancelada';
   const labels = pt
     ? { exp: 'Experiência', date: 'Data', people: 'Pessoas', code: 'Código' }
     : { exp: 'Experiencia', date: 'Fecha', people: 'Personas', code: 'Código' };
@@ -204,8 +208,8 @@ export function operatorBookingCancelled(d: BookingMailData): RenderedMail {
        <p>La reserva de <strong>${esc(d.guestName)}</strong> fue cancelada. El cupo vuelve a estar disponible.</p>${reasonBox(d)}${detailsBlock(d, labels)}`;
   return {
     to: d.operatorEmail,
-    subject: pt ? `Reserva cancelada — ${d.experienceTitle}` : `Reserva cancelada — ${d.experienceTitle}`,
-    html: layout(pt ? 'Reserva cancelada' : 'Reserva cancelada', '#EF4444', body, '© 2026 NativaGo'),
+    subject: `${title} — ${d.experienceTitle}`,
+    html: layout(title, '#EF4444', body, '© 2026 NativaGo'),
   };
 }
 

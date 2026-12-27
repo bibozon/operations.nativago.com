@@ -29,10 +29,10 @@ Característica: Cancelación de reservas y check-in
       | 500    | 50               |
 
   @negativo
-  Escenario: No se puede cancelar una reserva con menos de 24 horas de anticipación
-    Dado que tengo una reserva confirmada para dentro de 12 horas
+  Escenario: No se puede cancelar una reserva cuando ya llegó la hora
+    Dado que tengo una reserva confirmada para dentro de -1 horas
     Cuando intento cancelarla con mi email
-    Entonces la API responde con estado 400 y el mensaje "No se puede cancelar con menos de 24 horas de anticipación. Contacta al operador por WhatsApp."
+    Entonces la API responde con estado 400 y el mensaje "La hora de la actividad ya llegó: no se puede cancelar en línea. Contacta al operador por WhatsApp."
 
   @negativo
   Escenario: No se puede cancelar una reserva ya cancelada

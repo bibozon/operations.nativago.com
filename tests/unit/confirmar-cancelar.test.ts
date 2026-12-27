@@ -78,6 +78,19 @@ describe('confirmar o cancelar (/api/internal/bookings)', () => {
     const mail = { bookingCode: 'NG-1', experienceTitle: 'Escuna', guestName: 'Ana', guestEmail: 'a@x.com', guests: 2, date: new Date(), timeZone: 'America/Sao_Paulo', operatorName: 'Mar', operatorEmail: 'o@x.com', meetingPoint: null, reason: 'Mudança de planos', voucherUrl: 'https://s', reviewUrl: 'https://s', panelUrl: 'https://p', lang: 'pt' } as BookingMailData;
     expect(operatorBookingCancelled(mail).html).toContain('Mudança de planos');
     expect(operatorBookingCancelled({ ...mail, reason: null }).html).not.toContain('Motivo');
+    expect(operatorBookingCancelled(mail).subject).toContain('Reserva cancelada');
+    expect(operatorBookingCancelled({ ...mail, date: new Date(Date.now() + 5 * H), cancelledAt: new Date() }).subject).toContain('última hora');
+  });
+  it('el viajero cancela hasta la hora de salida; no después, ni con check-in, ni lo ajeno', async () => {
+    const go = async (code: string, email = 'ana@x.com') => { const r = await guestCancel(new NextRequest('http://cms.test/x', { method: 'POST', body: JSON.stringify({ email }) }), { params: Promise.resolve({ code }) }); return [r.status, (await r.json()).code]; };
+    for (const b of state.bookings) b.customerEmail = 'ana@x.com';
+    expect(await go('NG-NEW', 'otra@x.com')).toEqual([404, 'not_found']);
+    expect(await go('NG-NADA')).toEqual([404, 'not_found']);
+    expect(await go('NG-DONE')).toEqual([400, 'checked_in']);
+    expect(await go('NG-OLD')).toEqual([400, 'too_late']);
+    expect(await go('NG-OFF')).toEqual([400, 'already_cancelled']);
+    at('NG-NEW').date = new Date(Date.now() + 5 * 60_000); // 5 minutos antes todavía puede
+    expect((await go('NG-NEW'))[0]).toBe(200);
   });
   it('no toca lo ajeno, lo pasado, lo cancelado ni a quien ya hizo check-in', async () => {
     const go = async (bookingCode: string, action: string, extra = {}) => { const r = await post({ ...base, bookingCode, action, reason: 'Mar agitado', ...extra }); return [r.status, (await r.json()).reason]; };
