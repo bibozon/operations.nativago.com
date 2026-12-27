@@ -15,10 +15,11 @@ import { dayWindowIn, localDateIn, localDayStartIn, localInstantIn, localTimeIn,
 import { uploadPhoto, type PhotoError } from '@/lib/photo';
 import { lastReviewNotes } from '@/services/catalog/activityReview';
 import { sameDeparture, usesSchedule } from '@/services/booking/capacity';
+import { isDivingCourse } from '@/services/catalog/divingRule';
 import { activityKey } from '@/services/catalog/repeated';
 import { createExperience, setExperienceStatus, updateExperience } from '@/services/catalog/cms';
 
-export type ActivityError = 'invalid' | 'not_found' | 'not_approved' | 'duplicate' | 'invalid_city' | 'invalid_category' | 'too_many_photos'
+export type ActivityError = 'invalid' | 'not_found' | 'not_approved' | 'duplicate' | 'diving_course' | 'invalid_city' | 'invalid_category' | 'too_many_photos'
   | 'slot_exists' | 'slot_past' | 'has_bookings' | PhotoError;
 
 export const MAX_PHOTOS = 8;
@@ -82,6 +83,12 @@ async function checkRefs(countryId: string, v: Partial<ActivityInput>): Promise<
   return null;
 }
 
+/** Cursos de buceo: no se venden aquí (divingRule.ts). */
+async function sellsCourse(title: string, categoryId: string): Promise<boolean> {
+  const c = await prisma.category.findUnique({ where: { id: categoryId }, select: { slug: true } });
+  return isDivingCourse({ title, categorySlug: c?.slug });
+}
+
 /** El mismo operador no publica dos veces la misma actividad (mismo título y ciudad): confunde y ensucia el catálogo. */
 async function isRepeated(operatorId: string, title: string, cityId: string, exceptId?: string): Promise<boolean> {
   const mine = await prisma.experience.findMany({ where: { operatorId }, select: { id: true, title: true, cityId: true } });
@@ -118,6 +125,7 @@ export async function createActivity(operatorId: string, raw: Record<string, unk
   const refs = await checkRefs(op.countryId, parsed.value);
   if (refs) return { ok: false, error: refs };
   const v = parsed.value as ActivityInput;
+  if (await sellsCourse(v.title, v.categoryId)) return { ok: false, error: 'diving_course' };
   if (await isRepeated(operatorId, v.title, v.cityId)) return { ok: false, error: 'duplicate' };
   const created = await createExperience({ ...v, operatorId, images: [] }, actor);
   const full = await ownActivity(operatorId, created.id);
@@ -135,6 +143,7 @@ export async function updateActivity(operatorId: string, id: string, raw: Record
   if (refs) return { ok: false, error: refs };
   // Solo si cambia el título o la ciudad: una repetida que ya existía se puede seguir editando.
   const title = parsed.value.title ?? existing.title, cityId = parsed.value.cityId ?? existing.cityId;
+  if (await sellsCourse(title, parsed.value.categoryId ?? existing.categoryId)) return { ok: false, error: 'diving_course' };
   if (activityKey(title, cityId) !== activityKey(existing.title, existing.cityId) && (await isRepeated(operatorId, title, cityId, id))) return { ok: false, error: 'duplicate' };
   await updateExperience(id, parsed.value, actor);
   const backToReview = existing.status === 'REJECTED';

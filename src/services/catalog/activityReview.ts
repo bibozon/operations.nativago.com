@@ -3,6 +3,7 @@
 // `admin` del panel por la sesión (soporte y superadmin); aquí se valida el estado y se escribe.
 import prisma from '@/lib/db';
 import type { AuditActor } from '@/lib/auditLog';
+import { isDivingCourse } from '@/services/catalog/divingRule';
 import { setExperienceStatus } from '@/services/catalog/cms';
 
 export const REVIEW_ACTIONS = ['publish', 'reject', 'unpublish'] as const;
@@ -61,17 +62,19 @@ export async function listActivitiesForReview(filter: 'pending' | 'all'): Promis
   }));
 }
 
-export type DecideResult = { ok: true; status: string; emailSent: boolean; siteRebuild: boolean } | { ok: false; error: 'not_found' | 'invalid_transition' | 'operator_not_approved' | 'notes_required' };
+export type DecideResult = { ok: true; status: string; emailSent: boolean; siteRebuild: boolean } | { ok: false; error: 'not_found' | 'invalid_transition' | 'operator_not_approved' | 'notes_required' | 'diving_course' };
 
 export async function decideActivity(input: { activityId: string; action: ReviewAction; notes: string | null; actor: AuditActor }): Promise<DecideResult> {
   const reason = (input.notes ?? '').trim().slice(0, 1000);
   // Sin motivo, el operador no sabe qué corregir.
   if (input.action !== 'publish' && reason.length < MIN_REASON) return { ok: false, error: 'notes_required' };
-  const exp = await prisma.experience.findUnique({ where: { id: input.activityId }, select: { status: true, operatorId: true } });
+  const exp = await prisma.experience.findUnique({ where: { id: input.activityId }, select: { status: true, operatorId: true, title: true, categoryId: true } });
   if (!exp) return { ok: false, error: 'not_found' };
   const rule = RULES[input.action];
   if (!rule.from.includes(exp.status)) return { ok: false, error: 'invalid_transition' };
   if (input.action === 'publish') {
+    const category = await prisma.category.findUnique({ where: { id: exp.categoryId }, select: { slug: true } });
+    if (isDivingCourse({ title: exp.title, categorySlug: category?.slug })) return { ok: false, error: 'diving_course' };
     // El catálogo público solo muestra operadores aprobados: publicar antes avisaría algo que no es cierto.
     const op = await prisma.operator.findUnique({ where: { id: exp.operatorId }, select: { verificationStatus: true } });
     if (op?.verificationStatus !== 'APPROVED') return { ok: false, error: 'operator_not_approved' };

@@ -41,6 +41,11 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllGlobals(); delete process.env.SITE_DEPLOY_HOOK_URL; });
 
 describe('revisión de actividades (/api/internal/admin/activities)', () => {
+  it('un curso de buceo no se publica', async () => {
+    state.experiences[0].title = 'Curso de mergulho';
+    expect(await act('e1', 'publish')).toMatchObject({ status: 409, body: { error: 'diving_course' } });
+    expect(state.experiences[0].status).toBe('PENDING');
+  });
   it('sin clave o con otra no entra; lista solo lo pendiente o todo', async () => {
     expect((await GET(req('GET', undefined, '', 'z'.repeat(40)))).status).toBe(401);
     const pending = await (await GET(req('GET'))).json();

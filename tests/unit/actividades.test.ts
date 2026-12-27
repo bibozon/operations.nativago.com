@@ -6,6 +6,7 @@ const put = vi.fn(async (path: string) => ({ url: `https://blob.test/${path}` })
 vi.mock('@vercel/blob', () => ({ put: (path: string) => put(path) }));
 
 const { parseActivityInput, listActivities, createActivity, updateActivity, addPhoto, setPhotos, listSlots, addSlot, removeSlot, removeSlotsFrom, repeatDates } = await import('@/services/catalog/operatorActivities');
+const { isDivingCourse } = await import('@/services/catalog/divingRule');
 const { sniffPhotoType, uploadPhoto } = await import('@/lib/photo');
 const { localInstantIn, localDayStartIn } = await import('@/lib/dayWindow');
 const list = await import('@/app/api/internal/activities/route');
@@ -31,6 +32,20 @@ beforeEach(() => {
   state.audit = [];
   put.mockClear();
   process.env.CMS_ACTIVITIES_SERVICE_KEY = KEY;
+});
+
+describe('buceo: solo bautismo y fun dive (regla del dueño)', () => {
+  it('reconoce un curso por el título; bautismo, fun dive y paseos en barco pasan', () => {
+    for (const t of ['Curso introdutório de mergulho em Búzios', 'Curso Open Water de scuba', 'Formação de mergulhador', 'Tirar a certificação de mergulho']) expect(isDivingCourse({ title: t }), t).toBe(true);
+    expect(isDivingCourse({ title: 'Curso básico', categorySlug: 'buceo' })).toBe(true);
+    for (const t of ['Batismo de mergulho', 'Fun dive para mergulhadores certificados', 'Passeio de barco com parada para mergulho', 'Curso de culinária local']) expect(isDivingCourse({ title: t }), t).toBe(false);
+  });
+  it('no deja crear un curso ni cambiarle el nombre a una actividad para que lo sea', async () => {
+    expect(await createActivity('opA', { ...GOOD, title: 'Curso de mergulho PADI' }, ACTOR)).toEqual({ ok: false, error: 'diving_course' });
+    const r = await createActivity('opA', { ...GOOD, title: 'Batismo de mergulho' }, ACTOR);
+    if (!r.ok) throw new Error(r.error);
+    expect(await updateActivity('opA', r.activity.id, { title: 'Curso de mergulho' }, ACTOR)).toEqual({ ok: false, error: 'diving_course' });
+  });
 });
 
 describe('validación', () => {
