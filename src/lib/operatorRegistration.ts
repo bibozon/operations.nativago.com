@@ -18,7 +18,6 @@ export const JURIDICA_PRESTADOR_CATEGORIES = [
   { value: 'OPERADOR_TURISTICO', label: 'Operador turístico' },
   { value: 'TRANSPORTE', label: 'Empresa de transporte' },
   { value: 'AVENTURA', label: 'Empresa de aventura' },
-  { value: 'HOTEL', label: 'Hotel' },
   { value: 'OTRO', label: 'Otro' },
 ] as const;
 

@@ -68,7 +68,6 @@ const ES_JURIDICA_CATEGORIES: RegisterCategory[] = [
   { value: 'OPERADOR_TURISTICO',  label: 'Operador turístico' },
   { value: 'TRANSPORTE',          label: 'Empresa de transporte' },
   { value: 'AVENTURA',            label: 'Empresa de aventura' },
-  { value: 'HOTEL',               label: 'Hotel' },
   { value: 'OTRO',                label: 'Otro' },
 ];
 
@@ -88,7 +87,6 @@ const PT_JURIDICA_CATEGORIES: RegisterCategory[] = [
   { value: 'OPERADOR_TURISTICO', label: 'Operador turístico' },
   { value: 'TRANSPORTE',         label: 'Empresa de transporte' },
   { value: 'AVENTURA',           label: 'Empresa de aventura' },
-  { value: 'HOTEL',              label: 'Hotel' },
   { value: 'OUTRO',              label: 'Outro' },
 ];
 
@@ -104,7 +102,7 @@ export const REGISTER_I18N: Record<string, RegisterI18n> = {
     optNatural: 'Persona natural',
     optNaturalDesc: 'Guía, conductor, fotógrafo, instructor, cocinero, artesano…',
     optJuridica: 'Persona jurídica',
-    optJuridicaDesc: 'Agencia, operador turístico, transporte, hotel…',
+    optJuridicaDesc: 'Agencia, operador turístico, transporte, aventura…',
     labelCategoryNatural: '¿Qué tipo de experiencia ofreces?',
     labelCategoryJuridica: '¿Qué tipo de empresa eres?',
     selectOption: 'Selecciona una opción',
@@ -146,7 +144,7 @@ export const REGISTER_I18N: Record<string, RegisterI18n> = {
     optNatural: 'Pessoa física',
     optNaturalDesc: 'Guia, motorista, fotógrafo, instrutor, cozinheiro, artesão…',
     optJuridica: 'Pessoa jurídica',
-    optJuridicaDesc: 'Agência, operador turístico, transporte, hotel…',
+    optJuridicaDesc: 'Agência, operador turístico, transporte, aventura…',
     labelCategoryNatural: 'Que tipo de experiência você oferece?',
     labelCategoryJuridica: 'Que tipo de empresa você é?',
     selectOption: 'Selecione uma opção',
@@ -188,7 +186,7 @@ export const REGISTER_I18N: Record<string, RegisterI18n> = {
     optNatural: 'Persona física',
     optNaturalDesc: 'Guía, conductor, fotógrafo, instructor, cocinero, artesano…',
     optJuridica: 'Persona moral',
-    optJuridicaDesc: 'Agencia, operador turístico, transporte, hotel…',
+    optJuridicaDesc: 'Agencia, operador turístico, transporte, aventura…',
     labelCategoryNatural: '¿Qué tipo de experiencia ofreces?',
     labelCategoryJuridica: '¿Qué tipo de empresa eres?',
     selectOption: 'Selecciona una opción',
