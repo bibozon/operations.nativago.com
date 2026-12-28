@@ -102,7 +102,7 @@ describe('qué actividades lo exigen', () => {
   it('en buceo el operador no lo puede apagar; en otras decide él', async () => {
     state.operators = new Map([['opA', { id: 'opA', name: 'Mar', verificationStatus: 'APPROVED', countryId: 'BR', country: BR }]]);
     state.cities = [{ id: 'arr', name: 'Arraial', countryId: 'BR' }]; state.categories = [{ id: 'mar', name: 'Barco', slug: 'barco' }]; state.experiences = [];
-    const base = { description: 'Uma descrição com mais de vinte letras.', price: 300, durationMinutes: 60, capacity: 6, cityId: 'arr', categoryId: 'mar', meetingPoint: null };
+    const base = { description: 'Uma descrição com mais de vinte letras.', price: 300, durationMinutes: 60, capacity: 6, cityId: 'arr', categoryId: 'mar', meetingPoint: null, upfrontCost: false };
     const by = { userId: 1, email: 'g@x.com', role: 'panel:manager' };
     const d = await createActivity('opA', { ...base, title: 'Batismo de mergulho', precheckRequired: false, requirements: ' Idade mínima: 10 anos ' }, by);
     if (!d.ok) throw new Error(d.error);

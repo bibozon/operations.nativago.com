@@ -46,6 +46,12 @@ describe('revisión de actividades (/api/internal/admin/activities)', () => {
     expect(await act('e1', 'publish')).toMatchObject({ status: 409, body: { error: 'diving_course' } });
     expect(state.experiences[0].status).toBe('PENDING');
   });
+  it('el buceo espera a la Fase 2; con cobro encendido sí se publica', async () => {
+    state.experiences[0].title = 'Batismo de mergulho';
+    expect(await act('e1', 'publish')).toMatchObject({ status: 409, body: { error: 'needs_prepay' } });
+    process.env.PREPAID_BOOKINGS = 'on';
+    try { expect((await act('e1', 'publish')).status).toBe(200); } finally { delete process.env.PREPAID_BOOKINGS; }
+  });
   it('sin clave o con otra no entra; lista solo lo pendiente o todo', async () => {
     expect((await GET(req('GET', undefined, '', 'z'.repeat(40)))).status).toBe(401);
     const pending = await (await GET(req('GET'))).json();

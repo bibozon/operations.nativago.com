@@ -4,6 +4,7 @@
 import prisma from '@/lib/db';
 import type { AuditActor } from '@/lib/auditLog';
 import { isDiving, isDivingCourse } from '@/services/catalog/divingRule';
+import { waitsForPrepay } from '@/services/catalog/pilotScope';
 import { setExperienceStatus } from '@/services/catalog/cms';
 
 export const REVIEW_ACTIONS = ['publish', 'reject', 'unpublish'] as const;
@@ -62,7 +63,7 @@ export async function listActivitiesForReview(filter: 'pending' | 'all'): Promis
   }));
 }
 
-export type DecideResult = { ok: true; status: string; emailSent: boolean; siteRebuild: boolean } | { ok: false; error: 'not_found' | 'invalid_transition' | 'operator_not_approved' | 'notes_required' | 'diving_course' };
+export type DecideResult = { ok: true; status: string; emailSent: boolean; siteRebuild: boolean } | { ok: false; error: 'not_found' | 'invalid_transition' | 'operator_not_approved' | 'notes_required' | 'diving_course' | 'needs_prepay' };
 
 export async function decideActivity(input: { activityId: string; action: ReviewAction; notes: string | null; actor: AuditActor }): Promise<DecideResult> {
   const reason = (input.notes ?? '').trim().slice(0, 1000);
@@ -75,6 +76,7 @@ export async function decideActivity(input: { activityId: string; action: Review
   if (input.action === 'publish') {
     const category = await prisma.category.findUnique({ where: { id: exp.categoryId }, select: { slug: true } });
     if (isDivingCourse({ title: exp.title, categorySlug: category?.slug })) return { ok: false, error: 'diving_course' };
+    if (waitsForPrepay({ title: exp.title, categorySlug: category?.slug })) return { ok: false, error: 'needs_prepay' };
     // Buceo creado antes de la regla (o por el panel viejo): se publica con el contacto previo encendido.
     if (!exp.precheckRequired && isDiving({ title: exp.title, categorySlug: category?.slug })) await prisma.experience.update({ where: { id: input.activityId }, data: { precheckRequired: true } });
     // El catálogo público solo muestra operadores aprobados: publicar antes avisaría algo que no es cierto.

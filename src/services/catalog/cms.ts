@@ -72,6 +72,8 @@ export async function createExperience(
     requirements?: string | null;
   },
   actor: AuditActor,
+  /** DRAFT: espera a la Fase 2 (pilotScope.ts). */
+  status: 'PENDING' | 'DRAFT' = 'PENDING',
 ) {
   const operator = await prisma.operator.findUnique({
     where: { id: data.operatorId },
@@ -86,13 +88,13 @@ export async function createExperience(
   // Toda experiencia nueva entra en revisión (RN-EXP-09) — solo soporte o
   // superadmin pueden pasarla a PUBLISHED desde /admin/experiences.
   const experience = await prisma.experience.create({
-    data: { ...data, images: data.images ?? [], countryId: operator.countryId, status: 'PENDING' },
+    data: { ...data, images: data.images ?? [], countryId: operator.countryId, status },
   });
 
   await logExperienceChange({
     experienceId: experience.id,
     action: 'CREATE',
-    changes: { title: data.title, price: data.price, categoryId: data.categoryId, cityId: data.cityId, operatorId: data.operatorId },
+    changes: { title: data.title, price: data.price, categoryId: data.categoryId, cityId: data.cityId, operatorId: data.operatorId, status },
     actor,
   });
 
@@ -101,7 +103,7 @@ export async function createExperience(
 
 export async function setExperienceStatus(
   id: string,
-  status: 'PUBLISHED' | 'REJECTED' | 'PENDING',
+  status: 'PUBLISHED' | 'REJECTED' | 'PENDING' | 'DRAFT',
   actor: AuditActor,
   /** Motivo para el operador (no aprobada o retirada): va en el correo y queda en el historial. */
   reason: string | null = null,
@@ -118,7 +120,7 @@ export async function setExperienceStatus(
 
   // Aviso al operador cuando el soporte publica o rechaza (no cuando la propia edición la devuelve a revisión).
   if (existing?.status === status) return { emailSent: false, siteRebuild: false };
-  const emailSent = status === 'PENDING' ? false : await notifyActivityStatus(id, status, reason);
+  const emailSent = status === 'PENDING' || status === 'DRAFT' ? false : await notifyActivityStatus(id, status, reason);
   const siteRebuild = status === 'PUBLISHED' || existing?.status === 'PUBLISHED' ? await requestSiteRebuild(`actividad ${id} → ${status}`) : false;
   return { emailSent, siteRebuild };
 }

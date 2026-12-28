@@ -6,6 +6,7 @@
 //  - Solo un operador APROBADO crea actividades; toda actividad nueva entra PENDING (la aprueba soporte, RN-EXP-09).
 //  - Una actividad RECHAZADA que se corrige vuelve sola a revisión (PENDING). Una publicada sigue publicada; el
 //    cambio queda en el historial (riesgo R-ACT1: ver diseño).
+//  - Piloto sin cobro: con gasto previo del operador queda en borrador (DRAFT) hasta la Fase 2 (pilotScope.ts).
 //  - Horarios en la zona del país de la actividad (America/Sao_Paulo en el piloto), nunca en la del servidor.
 //  - Quien publica horarios vende SOLO esas salidas; quien nunca publicó, cualquier hora con el cupo del día.
 //  - No se quita un horario si tiene personas reservadas a esa hora, ni si el cupo que queda ese día es menor que las personas ya reservadas.
@@ -16,6 +17,7 @@ import { uploadPhoto, type PhotoError } from '@/lib/photo';
 import { lastReviewNotes } from '@/services/catalog/activityReview';
 import { sameDeparture, usesSchedule } from '@/services/booking/capacity';
 import { isDiving, isDivingCourse } from '@/services/catalog/divingRule';
+import { prepaidBookings, waitsForPrepay } from '@/services/catalog/pilotScope';
 import { activityKey } from '@/services/catalog/repeated';
 import { createExperience, setExperienceStatus, updateExperience } from '@/services/catalog/cms';
 
@@ -23,6 +25,7 @@ export type ActivityError = 'invalid' | 'not_found' | 'not_approved' | 'duplicat
   | 'slot_exists' | 'slot_past' | 'has_bookings' | PhotoError;
 
 export const MAX_PHOTOS = 8;
+const HOLD_REASON = 'Espera a la Fase 2: tiene gasto previo y la reserva aún no se cobra';
 export const MAX_SLOT_CAPACITY = 50; // regla del esquema (AvailabilitySlot.capacity)
 const ID_RE = /^[A-Za-z0-9_-]{1,40}$/;
 
@@ -90,10 +93,10 @@ async function checkRefs(countryId: string, v: Partial<ActivityInput>): Promise<
 }
 
 /** Buceo: los cursos no se venden aquí, y lo demás exige contacto previo (divingRule.ts). */
-async function diving(title: string, categoryId: string): Promise<{ course: boolean; tank: boolean }> {
+async function diving(title: string, categoryId: string): Promise<{ course: boolean; tank: boolean; waits: boolean }> {
   const c = await prisma.category.findUnique({ where: { id: categoryId }, select: { slug: true } });
   const a = { title, categorySlug: c?.slug };
-  return { course: isDivingCourse(a), tank: isDiving(a) };
+  return { course: isDivingCourse(a), tank: isDiving(a), waits: waitsForPrepay(a) };
 }
 
 /** El mismo operador no publica dos veces la misma actividad (mismo título y ciudad): confunde y ensucia el catálogo. */
@@ -118,6 +121,7 @@ export async function listActivities(operatorId: string) {
     operator: { id: op.id, name: op.name, approved: op.verificationStatus === 'APPROVED' },
     currency: op.country?.defaultCurrency?.code ?? 'BRL',
     timeZone: tz,
+    prepaid: prepaidBookings(),
     activities: activities.map((a) => view(a, notes.get(a.id) ?? null, lastOf.get(a.id) ?? null, new Date(), tz)), cities, categories,
   };
 }
@@ -126,6 +130,8 @@ export async function createActivity(operatorId: string, raw: Record<string, unk
   Promise<{ ok: true; activity: ActivityView } | { ok: false; error: ActivityError; fields?: string[] }> {
   const parsed = parseActivityInput(raw, false);
   if (!parsed.ok) return { ok: false, error: 'invalid', fields: parsed.fields };
+  // Pregunta obligatoria del piloto: «si no aparece, ¿pierdes dinero que ya gastaste?».
+  if (!prepaidBookings() && typeof raw.upfrontCost !== 'boolean') return { ok: false, error: 'invalid', fields: ['upfrontCost'] };
   const op = await operatorOf(operatorId);
   if (!op?.countryId) return { ok: false, error: 'not_found' };
   if (op.verificationStatus !== 'APPROVED') return { ok: false, error: 'not_approved' };
@@ -135,16 +141,18 @@ export async function createActivity(operatorId: string, raw: Record<string, unk
   const dive = await diving(v.title, v.categoryId);
   if (dive.course) return { ok: false, error: 'diving_course' };
   if (await isRepeated(operatorId, v.title, v.cityId)) return { ok: false, error: 'duplicate' };
-  const created = await createExperience({ ...v, precheckRequired: dive.tank || v.precheckRequired === true, operatorId, images: [] }, actor);
+  const created = await createExperience({ ...v, precheckRequired: dive.tank || v.precheckRequired === true, operatorId, images: [] }, actor,
+    dive.waits || (!prepaidBookings() && raw.upfrontCost === true) ? 'DRAFT' : 'PENDING');
   const full = await ownActivity(operatorId, created.id);
   return { ok: true, activity: view(full ?? created) };
 }
 
 export async function updateActivity(operatorId: string, id: string, raw: Record<string, unknown>, actor: AuditActor):
-  Promise<{ ok: true; activity: ActivityView; backToReview: boolean } | { ok: false; error: ActivityError; fields?: string[] }> {
+  Promise<{ ok: true; activity: ActivityView; backToReview: boolean; onHold: boolean } | { ok: false; error: ActivityError; fields?: string[] }> {
   const parsed = parseActivityInput(raw, true);
   if (!parsed.ok) return { ok: false, error: 'invalid', fields: parsed.fields };
-  if (Object.keys(parsed.value).length === 0) return { ok: false, error: 'invalid', fields: [] };
+  const upfront = typeof raw.upfrontCost === 'boolean' ? raw.upfrontCost : null;
+  if (Object.keys(parsed.value).length === 0 && upfront === null) return { ok: false, error: 'invalid', fields: [] };
   const existing = await ownActivity(operatorId, id);
   if (!existing?.countryId) return { ok: false, error: 'not_found' };
   const refs = await checkRefs(existing.countryId, parsed.value);
@@ -155,10 +163,13 @@ export async function updateActivity(operatorId: string, id: string, raw: Record
   if (dive.course) return { ok: false, error: 'diving_course' };
   if (dive.tank) parsed.value.precheckRequired = true;
   if (activityKey(title, cityId) !== activityKey(existing.title, existing.cityId) && (await isRepeated(operatorId, title, cityId, id))) return { ok: false, error: 'duplicate' };
-  await updateExperience(id, parsed.value, actor);
-  const backToReview = existing.status === 'REJECTED';
+  if (Object.keys(parsed.value).length > 0) await updateExperience(id, parsed.value, actor);
+  // Con gasto previo espera a la Fase 2 (también si ya estaba publicada). Un borrador sale a revisión cuando el operador dice que no.
+  const onHold = dive.waits || (!prepaidBookings() && (upfront === true || (existing.status === 'DRAFT' && upfront === null)));
+  const backToReview = !onHold && ['REJECTED', 'DRAFT'].includes(existing.status);
   if (backToReview) await setExperienceStatus(id, 'PENDING', actor);
-  return { ok: true, activity: view(await ownActivity(operatorId, id)), backToReview };
+  else if (onHold && existing.status !== 'DRAFT') await setExperienceStatus(id, 'DRAFT', actor, HOLD_REASON);
+  return { ok: true, activity: view(await ownActivity(operatorId, id)), backToReview, onHold };
 }
 
 /** Foto nueva: al final de la galería (o como foto del punto de encuentro, que reemplaza la anterior). */

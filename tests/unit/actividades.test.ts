@@ -16,7 +16,7 @@ const photosRoute = await import('@/app/api/internal/activities/photos/route');
 const BR = { defaultCurrency: { code: 'BRL' }, timezone: { ianaName: 'America/Sao_Paulo' } };
 const ACTOR = { userId: 10, email: 'ger@x.com', role: 'panel:manager' };
 const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 0x10, 0x4a, 0x46, 0x49, 0x46, 0, 1, 1, 0, 0, 1]);
-const GOOD = { title: 'Passeio de barco', description: 'Passeio de barco por 12 praias de Búzios, com parada para mergulho.', price: '180,00'.replace(',', '.'), durationMinutes: 180, capacity: 12, cityId: 'buz', categoryId: 'mar', meetingPoint: 'Cais do Centro' };
+const GOOD = { title: 'Passeio de barco', description: 'Passeio de barco por 12 praias de Búzios, com parada para mergulho.', price: '180,00'.replace(',', '.'), durationMinutes: 180, capacity: 12, cityId: 'buz', categoryId: 'mar', meetingPoint: 'Cais do Centro', upfrontCost: false };
 const KEY = 'k'.repeat(40);
 
 beforeEach(() => {
@@ -45,6 +45,41 @@ describe('buceo: solo bautismo y fun dive (regla del dueño)', () => {
     const r = await createActivity('opA', { ...GOOD, title: 'Batismo de mergulho' }, ACTOR);
     if (!r.ok) throw new Error(r.error);
     expect(await updateActivity('opA', r.activity.id, { title: 'Curso de mergulho' }, ACTOR)).toEqual({ ok: false, error: 'diving_course' });
+  });
+});
+
+describe('piloto sin cobro: lo que tiene gasto previo espera a la Fase 2', () => {
+  const statusOf = (id: string) => state.experiences.find((e: any) => e.id === id)!.status;
+  it('buceo o «sí, pierdo dinero»: queda guardada como borrador; lo demás va a revisión', async () => {
+    for (const [a, status] of [[{ title: 'Batismo de mergulho' }, 'DRAFT'], [{ title: 'Lancha privativa', upfrontCost: true }, 'DRAFT'], [{ title: 'Passeio de escuna' }, 'PENDING']] as const) {
+      const r = await createActivity('opA', { ...GOOD, ...a }, ACTOR);
+      expect(r.ok && r.activity.status, a.title).toBe(status);
+    }
+  });
+  it('sin responder la pregunta no se crea', async () => {
+    const { upfrontCost: _, ...rest } = GOOD;
+    expect(await createActivity('opA', rest, ACTOR)).toEqual({ ok: false, error: 'invalid', fields: ['upfrontCost'] });
+  });
+  it('al editar: un sí o un nombre de buceo la retira del sitio; un no la manda a revisión, salvo el buceo', async () => {
+    const r = await createActivity('opA', GOOD, ACTOR);
+    if (!r.ok) throw new Error(r.error);
+    const id = r.activity.id, exp = () => state.experiences.find((e: any) => e.id === id)!;
+    exp().status = 'PUBLISHED';
+    expect(await updateActivity('opA', id, { price: 200 }, ACTOR)).toMatchObject({ onHold: false, activity: { status: 'PUBLISHED' } });
+    expect(await updateActivity('opA', id, { upfrontCost: true }, ACTOR)).toMatchObject({ ok: true, onHold: true, activity: { status: 'DRAFT' } });
+    expect(await updateActivity('opA', id, { price: 210 }, ACTOR)).toMatchObject({ onHold: true, activity: { status: 'DRAFT' } });
+    expect(await updateActivity('opA', id, { title: 'Fun dive na Ilha', upfrontCost: false }, ACTOR)).toMatchObject({ onHold: true, backToReview: false });
+    expect(await updateActivity('opA', id, { title: 'Passeio de barco azul', upfrontCost: false }, ACTOR)).toMatchObject({ backToReview: true });
+    expect(statusOf(id)).toBe('PENDING');
+  });
+  it('en la Fase 2 (PREPAID_BOOKINGS=on) no hay pregunta y el buceo va a revisión', async () => {
+    process.env.PREPAID_BOOKINGS = 'on';
+    try {
+      const { upfrontCost: _, ...rest } = GOOD;
+      const r = await createActivity('opA', { ...rest, title: 'Batismo de mergulho' }, ACTOR);
+      expect(r.ok && r.activity.status).toBe('PENDING');
+      expect((await listActivities('opA'))!.prepaid).toBe(true);
+    } finally { delete process.env.PREPAID_BOOKINGS; }
   });
 });
 

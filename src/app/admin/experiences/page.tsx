@@ -5,6 +5,7 @@ import { formatPrice } from '@/domain/entities/Money';
 import { getT } from '@/lib/i18n/getLocale';
 import { ExperienceFilters } from '@/components/admin/ExperienceFilters';
 import { setExperienceStatus, deleteExperience } from '@/services/catalog/cms';
+import { prepaidBookings, waitsForPrepay } from '@/services/catalog/pilotScope';
 
 export default async function ExperiencesPage({
   searchParams,
@@ -104,6 +105,11 @@ export default async function ExperiencesPage({
     const statusRaw = formData.get('status');
     const status = statusRaw === 'PUBLISHED' || statusRaw === 'REJECTED' ? statusRaw : null;
     if (!id || !status) return;
+    // Con gasto previo espera a la Fase 2: tampoco se publica desde esta pantalla vieja.
+    if (status === 'PUBLISHED' && !prepaidBookings()) {
+      const exp = await prisma.experience.findUnique({ where: { id }, select: { status: true, title: true, category: { select: { slug: true } } } });
+      if (!exp || exp.status === 'DRAFT' || waitsForPrepay({ title: exp.title, categorySlug: exp.category?.slug })) return;
+    }
 
     await setExperienceStatus(id, status, {
       userId: authInAction.userId,
