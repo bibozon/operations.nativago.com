@@ -4,6 +4,7 @@
 // se pierde ni rompe la reserva: queda en cola hasta que se pueda enviar.
 
 import { precheckView } from '@/lib/precheck';
+import { startOf } from '@/services/booking/startTime';
 import { amountForArrived, arrivedOf } from '@/lib/arrivals';
 import type { Prisma, PrismaClient } from '@prisma/client';
 import prisma from '@/lib/db';
@@ -22,6 +23,7 @@ import {
   guestCheckedIn,
   type BookingMailData,
   type RenderedMail,
+  guestDepartureDelayed,
   guestPrecheckPending,
   guestPrecheckUpdated,
   operatorPrecheckPending,
@@ -35,6 +37,7 @@ export type OutboxEvent =
   | 'BOOKING_REMINDER' // ~24 h antes (lo programa el cron: services/notifications/reminders.ts)
   | 'PRECHECK_UPDATED' // el operador anotó el resultado del contacto previo (buceo)
   | 'PRECHECK_PENDING' // falta un día y nadie habló con el viajero
+  | 'DEPARTURE_DELAYED' // el operador atrasó la salida
   | 'CHECKED_IN'; // comprobante al viajero en el momento del check-in
 export type OutboxRecipient = 'GUEST' | 'OPERATOR';
 
@@ -107,6 +110,8 @@ async function loadMailData(bookingId: number): Promise<(BookingMailData & { sta
   if (!booking || !booking.bookingCode) return null;
 
   const mvpBase = (process.env.MVP_PUBLIC_URL ?? '').trim().replace(/\/+$/, '') || null;
+  // Todos los avisos dicen la hora a la que sale de verdad.
+  const { delayedTo } = await startOf(booking);
   const links = guestLinks({ code: booking.bookingCode, email: booking.customerEmail, mvpBase });
   return {
     bookingCode: booking.bookingCode,
@@ -114,7 +119,8 @@ async function loadMailData(bookingId: number): Promise<(BookingMailData & { sta
     guestName: booking.customerName,
     guestEmail: booking.customerEmail,
     guests: booking.guests,
-    date: booking.date,
+    date: delayedTo ?? booking.date,
+    originalDate: delayedTo ? booking.date : null,
     timeZone: booking.experience.country?.timezone.ianaName ?? 'America/Sao_Paulo',
     operatorName: booking.experience.operator.name,
     operatorEmail: booking.experience.operator.email,
@@ -160,6 +166,8 @@ function render(event: string, recipient: string, data: BookingMailData): Render
       return guestPrecheckPending(data);
     case 'PRECHECK_PENDING:OPERATOR':
       return operatorPrecheckPending(data);
+    case 'DEPARTURE_DELAYED:GUEST':
+      return guestDepartureDelayed(data);
     case 'CHECKED_IN:GUEST':
       return guestCheckedIn(data);
     default:
@@ -230,7 +238,8 @@ export async function processOutbox(opts: { limit?: number; bookingId?: number }
       }
 
       // Un recordatorio ya no sirve si la reserva se canceló o si el viajero ya hizo el check-in.
-      if ((row.event === 'BOOKING_REMINDER' || row.event === 'PRECHECK_PENDING') && (data.status === 'CANCELLED' || data.checkedInAt)) {
+      const unneeded = row.event === 'DEPARTURE_DELAYED' ? data.status === 'CANCELLED' : (row.event === 'BOOKING_REMINDER' || row.event === 'PRECHECK_PENDING') && (data.status === 'CANCELLED' || data.checkedInAt);
+      if (unneeded) {
         await prisma.notificationOutbox.update({
           where: { id: row.id },
           data: { status: 'EXPIRED', lastError: data.status === 'CANCELLED' ? 'Reserva cancelada' : 'Check-in ya hecho' },
@@ -282,5 +291,15 @@ export async function flushForBooking(bookingId: number, timeoutMs = 4000): Prom
     ]);
   } catch (error) {
     console.error('[outbox] flushForBooking falló (lo recogerá el cron):', error);
+  }
+}
+
+/** Lo mismo para varias reservas (una salida completa), una tras otra para no pasar el límite del proveedor de correo. */
+export async function flushForBookings(ids: number[], timeoutMs = 6000): Promise<void> {
+  const until = Date.now() + timeoutMs;
+  for (const id of ids) {
+    const left = until - Date.now();
+    if (left <= 0) return; // el resto lo envía el cron
+    await flushForBooking(id, left);
   }
 }

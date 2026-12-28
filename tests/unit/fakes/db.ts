@@ -117,7 +117,8 @@ const db: any = {
       return (state.availabilitySlots ?? []).filter((s: any) => s.experienceId === where.experienceId && s.date >= where.date.gte && (!where.date.lt || s.date < where.date.lt))
         .sort((a: any, b: any) => a.startTime - b.startTime);
     },
-    async findFirst({ where }: any) { return (state.availabilitySlots ?? []).find((s: any) => (where.id === undefined || s.id === where.id) && s.id !== where.NOT?.id && s.experienceId === where.experienceId) ?? null; },
+    async findFirst({ where }: any) { return (state.availabilitySlots ?? []).find((s: any) => (where.id === undefined || s.id === where.id) && s.id !== where.NOT?.id && s.experienceId === where.experienceId && (!where.startTime || (s.startTime >= where.startTime.gte && s.startTime < where.startTime.lt))) ?? null; },
+    async updateMany({ where, data }: any) { const s = (state.availabilitySlots ?? []).find((x: any) => x.id === where.id && +(x.delayedTo ?? 0) === +(where.delayedTo ?? 0)); if (!s) return { count: 0 }; Object.assign(s, data); return { count: 1 }; },
     async createMany({ data }: any) {
       const all = (state.availabilitySlots ??= []);
       const fresh = data.filter((d: any) => !all.some((s: any) => s.experienceId === d.experienceId && +s.startTime === +d.startTime));

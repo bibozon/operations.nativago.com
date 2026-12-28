@@ -4,6 +4,7 @@
 import prisma from '@/lib/db';
 import { langForCountry } from '@/services/notifications/emailTemplates';
 import { guestReason } from './cancelReasons';
+import { startOf } from './startTime';
 import { changeBookingStatus } from './transitions';
 
 export type GuestCancelResult = { ok: true } | { ok: false; reason: 'not_found' | 'already_cancelled' | 'checked_in' | 'too_late' };
@@ -11,15 +12,17 @@ export type GuestCancelResult = { ok: true } | { ok: false; reason: 'not_found' 
 /** Código + correo son la prueba de que la reserva es suya: lo que no coincide responde igual que lo que no existe. */
 export async function cancelByGuest(p: { bookingCode: string; email: string; reasonCode?: unknown; now?: number }): Promise<GuestCancelResult> {
   const read = () => prisma.booking.findUnique({ where: { bookingCode: p.bookingCode }, include: { experience: { select: { country: { select: { code: true } } } } } });
-  const refusal = (b: { status: string; checkedInAt: Date | null; date: Date }) =>
+  const refusal = (b: { status: string; checkedInAt: Date | null }, start: Date) =>
     b.status === 'CANCELLED' ? 'already_cancelled' as const
       // Con check-in ya está en la actividad: cancelar borraría una asistencia real (ventas y comisión).
       : b.checkedInAt ? 'checked_in' as const
-        : (p.now ?? Date.now()) >= new Date(b.date).getTime() ? 'too_late' as const : null;
+        : (p.now ?? Date.now()) >= start.getTime() ? 'too_late' as const : null;
 
   const booking = await read();
   if (!booking || booking.customerEmail !== p.email) return { ok: false, reason: 'not_found' };
-  const no = refusal(booking);
+  // Si la salida se atrasó, puede cancelar hasta la hora nueva: quizá ya no le sirve.
+  const { start } = await startOf(booking);
+  const no = refusal(booking, start);
   if (no) return { ok: false, reason: no };
 
   // Motivo opcional y de una lista: nunca se le pide que explique (ni que cuente nada de su salud).
@@ -29,5 +32,5 @@ export async function cancelByGuest(p: { bookingCode: string; email: string; rea
   });
   if (done.ok) return { ok: true };
   const now = await read(); // cambió mientras cancelaba (check-in o cancelación del operador)
-  return { ok: false, reason: (now && refusal(now)) || 'already_cancelled' };
+  return { ok: false, reason: (now && refusal(now, start)) || 'already_cancelled' };
 }

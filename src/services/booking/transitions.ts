@@ -121,6 +121,8 @@ export async function recordCheckIn(params: {
   offline?: boolean;
   /** Personas presentes en total; sin número, todas. */
   arrived?: number | null;
+  /** Hora real de salida, si se atrasó: la valoración se pide después del fin real. */
+  startsAt?: Date;
   /** Se añade al historial (p. ej. «sin contacto previo registrado»). */
   note?: string | null;
 }): Promise<RecordCheckInResult> {
@@ -161,7 +163,7 @@ export async function recordCheckIn(params: {
         // Comprobante ya; la valoración, 1 h después de que termina la actividad (antes salía al empezar).
         await enqueueNotifications(tx, booking.id, [
           { event: 'CHECKED_IN', recipientRole: 'GUEST' },
-          { event: 'REVIEW_REQUEST', recipientRole: 'GUEST', notBefore: reviewSendAt(booking.date, booking.experience?.durationMinutes ?? 0, new Date()) },
+          { event: 'REVIEW_REQUEST', recipientRole: 'GUEST', notBefore: reviewSendAt(params.startsAt ?? booking.date, booking.experience?.durationMinutes ?? 0, new Date()) },
         ]);
         ctx.notifyId = booking.id;
         return { ok: true, alreadyCheckedIn: false, arrived: wanted, guests };

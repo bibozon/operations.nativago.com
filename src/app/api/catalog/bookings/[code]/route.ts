@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/db';
 import { precheckView } from '@/lib/precheck';
+import { startOf } from '@/services/booking/startTime';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -39,12 +40,15 @@ export async function GET(
     return NextResponse.json({ error: 'Reserva no encontrada' }, { status: 404 });
   }
 
+  const { delayedTo } = await startOf(booking);
   return NextResponse.json({
     id: booking.id,
     bookingCode: booking.bookingCode,
     experienceTitle: booking.experience.title,
     experienceImage: booking.experience.images[0] ?? null,
     date: booking.date,
+    // «Saída atrasada»: la hora nueva, o null. `date` sigue siendo la reservada.
+    delayedTo,
     guests: booking.guests,
     status: booking.status,
     amount: booking.amount,

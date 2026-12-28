@@ -38,6 +38,8 @@ export interface BookingMailData {
   cancelledAt?: Date | null;
   /** Contacto previo (buceo): null si la actividad no lo exige. */
   precheck?: PrecheckView | null;
+  /** Hora reservada, solo si la salida se atrasó (`date` lleva la nueva). */
+  originalDate?: Date | null;
   guestPhone?: string | null;
   operatorPhone?: string | null;
 }
@@ -192,6 +194,21 @@ function talkFirst(d: BookingMailData): string {
   return d.lang === 'pt'
     ? amberBox('Falta falar com o operador antes da saída', `Ele vai chamar você no WhatsApp para confirmar os requisitos, como idade, experiência, voos próximos e o formulário de saúde do próprio centro. Não envie dados de saúde à NativaGo.${wa ? ` <a href="${wa}">Falar agora</a>.` : ''}`)
     : amberBox('Falta hablar con el operador antes de la salida', `Te escribirá por WhatsApp para confirmar los requisitos, como edad, experiencia, vuelos cercanos y el formulario de salud del propio centro. No envíes datos de salud a NativaGo.${wa ? ` <a href="${wa}">Hablar ahora</a>.` : ''}`);
+}
+
+// El operador atrasó la salida — al viajero. Lo primero que se lee es la hora nueva.
+export function guestDepartureDelayed(d: BookingMailData): RenderedMail {
+  const pt = d.lang === 'pt';
+  const hour = (x: Date) => x.toLocaleTimeString(pt ? 'pt-BR' : 'es-CO', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: d.timeZone });
+  const [now, before] = [hour(d.date), d.originalDate ? hour(d.originalDate) : ''];
+  const wa = waLink(d.operatorPhone);
+  const body = `<p>${pt ? 'Olá' : 'Hola'} <strong>${esc(d.guestName)}</strong>,</p>
+    <p style="font-size:20px;margin:0 0 12px">${pt ? `<strong>${esc(d.experienceTitle)}</strong> agora sai às <strong>${now}</strong>${before ? ` (antes, ${before})` : ''}.` : `<strong>${esc(d.experienceTitle)}</strong> ahora sale a las <strong>${now}</strong>${before ? ` (antes, ${before})` : ''}.`}</p>
+    ${d.checkedInAt ? '' : arrival(d)}
+    <p>${pt ? 'O seu QR continua valendo. Se o novo horário não servir, você pode cancelar sem custo até a hora da saída.' : 'Tu QR sigue sirviendo. Si la hora nueva no te sirve, puedes cancelar sin costo hasta la hora de salida.'}</p>
+    ${button(d.voucherUrl, pt ? 'Ver minha reserva' : 'Ver mi reserva')}${wa ? `<p style="text-align:center"><a href="${wa}">${pt ? 'Falar com o operador' : 'Hablar con el operador'}</a></p>` : ''}`;
+  const title = pt ? `Novo horário: ${now}` : `Hora nueva: ${now}`;
+  return { to: d.guestEmail, subject: `${title} — ${d.experienceTitle}`, html: layout(title, '#FA9008', body, '© 2026 NativaGo') };
 }
 
 // Faltan 24 h o menos y nadie anotó el contacto previo — al viajero.

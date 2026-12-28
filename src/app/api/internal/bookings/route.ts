@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { safeEqual } from '@/lib/secureCompare';
+import { delayDeparture } from '@/services/booking/departure';
 import { decideBooking } from '@/services/booking/operatorDecision';
 import { isPrecheckResult, recordPrecheck } from '@/services/booking/precheck';
 
@@ -9,6 +10,7 @@ import { isPrecheckResult, recordPrecheck } from '@/services/booking/precheck';
 // (mismo servicio que llama). Sin la variable la ruta no existe (404).
 //   POST { bookingCode, expectedOperatorId, actorUserId, action: 'confirm' | 'cancel', cancelCode?, reason? }
 //   POST { bookingCode, expectedOperatorId, actorUserId, action: 'precheck', result: 'CLEARED' | 'NEEDS_DOCTOR', clearedGuests? }
+//   POST { bookingCode, expectedOperatorId, actorUserId, action: 'delay', minutes }  → atrasa la salida completa de esa reserva
 
 export const runtime = 'nodejs';
 const MIN_KEY_LENGTH = 32;
@@ -24,13 +26,17 @@ export async function POST(req: NextRequest) {
   const action = text('action');
   const bookingCode = text('bookingCode');
   const expectedOperatorId = text('expectedOperatorId');
-  if (!bookingCode || !expectedOperatorId || !Number.isInteger(body?.actorUserId) || !['confirm', 'cancel', 'precheck'].includes(action)) {
+  if (!bookingCode || !expectedOperatorId || !Number.isInteger(body?.actorUserId) || !['confirm', 'cancel', 'precheck', 'delay'].includes(action)) {
     return reply(400, { ok: false, reason: 'invalid' });
   }
   if (action === 'precheck') {
     if (!isPrecheckResult(body?.result)) return reply(400, { ok: false, reason: 'invalid' });
     const done = await recordPrecheck({ bookingCode, expectedOperatorId, actorUserId: body!.actorUserId as number, result: body!.result, clearedGuests: typeof body?.clearedGuests === 'number' ? body.clearedGuests : null });
     return done.ok ? reply(200, done) : reply(done.reason === 'not_found' ? 404 : 409, done);
+  }
+  if (action === 'delay') {
+    const done = await delayDeparture({ bookingCode, expectedOperatorId, actorUserId: body!.actorUserId as number, minutes: Number(body?.minutes) });
+    return done.ok ? reply(200, done) : reply(done.reason === 'not_found' ? 404 : done.reason === 'invalid_delay' ? 400 : 409, done);
   }
   const r = await decideBooking({ bookingCode, expectedOperatorId, action: action as 'confirm' | 'cancel', cancelCode: text('cancelCode'), reason: text('reason'), actorUserId: body!.actorUserId as number });
   if (r.ok) return reply(200, r);
