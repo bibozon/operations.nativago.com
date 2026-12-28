@@ -1,5 +1,5 @@
-// Contacto previo (buceo y otras actividades de riesgo): el operador habla con el viajero antes de la salida y anota SOLO el
-// resultado. Nunca datos de salud (LGPD): el formulario médico lo recoge y lo guarda el operador.
+// Requisitos (buceo y otras actividades de riesgo): el viajero los declara al reservar (`declare`); si tiene una duda, el operador
+// le responde por los mensajes y anota SOLO el resultado. Nunca datos de salud (LGPD): el formulario médico lo recoge y lo guarda el operador.
 // «No puede» para todo el grupo no se anota aquí: es una cancelación con el motivo `traveler_unfit` (operatorDecision.ts).
 import prisma from '@/lib/db';
 import type { PrecheckStatus } from '@/lib/precheck';
@@ -41,3 +41,6 @@ export async function recordPrecheck(p: {
   await flushForBooking(booking.id);
   return { ok: true, changed: true, status, clearedGuests };
 }
+
+/** Al reservar: declara que cumple los requisitos, o que tiene una duda. Nunca se guarda cuál (podría ser un dato de salud). */
+export const declaration = (guests: number, hasDoubt: boolean) => ({ result: hasDoubt ? 'QUESTION' : 'DECLARED', clearedGuests: hasDoubt ? 0 : guests });

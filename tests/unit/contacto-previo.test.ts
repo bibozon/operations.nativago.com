@@ -54,11 +54,18 @@ describe('contacto previo: el operador anota el resultado', () => {
     expect(await performCheckIn({ bookingCode: 'NG-DIVE', actor: { role: 'PANEL_SERVICE', userId: 4 }, arrived: 3 })).toMatchObject({ ok: true, arrived: 3 });
     expect(state.events[0].reason).toBe('Llegaron 3 de 5. Sin visto bueno del contacto previo');
   });
+  it('si declaró que cumple, el check-in no deja ninguna nota de falta', async () => {
+    dive().date = new Date(Date.now() + H); dive().precheck = { result: 'DECLARED', clearedGuests: 5 };
+    await performCheckIn({ bookingCode: 'NG-DIVE', actor: { role: 'PANEL_SERVICE', userId: 4 } });
+    expect(state.events[0].reason).toBeNull();
+  });
   it('a un día de la salida y sin contacto: aviso a los dos; con el resultado anotado, o recién reservada, no', async () => {
     const sent = async () => { state.notifications = []; await scheduleReminders(); return state.notifications.filter((n: any) => n.event === 'PRECHECK_PENDING').map((n: any) => n.recipientRole); };
     expect(await sent()).toEqual(['GUEST', 'OPERATOR']);
     dive().createdAt = new Date(); expect(await sent()).toEqual([]);
     dive().createdAt = new Date(Date.now() - 5 * H); await post({ result: 'CLEARED' }); expect(await sent()).toEqual([]);
+    dive().precheck = { result: 'DECLARED', clearedGuests: 5 }; expect(await sent()).toEqual([]);
+    dive().precheck = { result: 'QUESTION', clearedGuests: 0 }; expect(await sent()).toEqual(['GUEST', 'OPERATOR']);
   });
 });
 
@@ -75,7 +82,11 @@ describe('reservar una actividad con contacto previo', () => {
     expect(await no({ customerPhone: '123' })).toEqual([400, 'phone_required']);
     expect(await no({ customerPhone: '(22) 99999-0000' })).toEqual([400, 'requirements_required']);
     expect((await reserve({ customerPhone: '(22) 99999-0000', acceptedRequirements: true })).status).toBe(201);
-    expect(state.events[0].reason).toContain('aceptó los requisitos');
+    expect(state.events[0].reason).toBe('Leyó los requisitos y declaró que los cumple');
+    expect(state.bookings.at(-1).precheck).toMatchObject({ result: 'DECLARED', clearedGuests: 1 });
+    // Con una duda reserva igual: nadie tiene que llamarlo, pregunta por los mensajes.
+    expect((await reserve({ customerPhone: '(22) 99999-0000', acceptedRequirements: true, requirementsDoubt: true, date: new Date(+START + 6 * H).toISOString() })).status).toBe(201);
+    expect(state.bookings.at(-1).precheck).toMatchObject({ result: 'QUESTION', clearedGuests: 0 });
   });
   it('las demás actividades siguen igual', async () => {
     state.experiences = [{ ...exp, precheckRequired: false }];
@@ -105,14 +116,13 @@ describe('qué actividades lo exigen', () => {
   });
 });
 
-it('correos: qué falta, con WhatsApp de cada lado, y nunca se piden datos de salud a NativaGo', () => {
-  const d: BookingMailData = { bookingCode: 'NG-1', experienceTitle: 'Batismo', guestName: 'Ana', guestEmail: 'a@x.com', guests: 5, date: new Date(), timeZone: 'America/Sao_Paulo', operatorName: 'Mar', operatorEmail: 'o@x.com', meetingPoint: null, reason: null, voucherUrl: 'https://s', reviewUrl: 'https://s', panelUrl: 'https://p', lang: 'pt', precheck: { status: 'pending', clearedGuests: 0 }, guestPhone: '+55 22 98888-0000', operatorPhone: '+55 22 97777-0000' };
-  expect(guestBookingConfirmed(d).html).toContain('Falta falar com o operador');
-  expect(guestBookingConfirmed({ ...d, precheck: null }).html).not.toContain('Falta falar');
-  expect(guestPrecheckPending(d).html).toContain('wa.me/5522977770000');
-  expect(operatorPrecheckPending(d).html).toContain('wa.me/5522988880000');
-  expect(operatorPrecheckPending({ ...d, guestPhone: '(22) 98888-0000' }).html).toContain('wa.me/5522988880000'); // sin país: Brasil
-  expect(operatorPrecheckPending({ ...d, guestPhone: '+1 305 555 0000' }).html).toContain('wa.me/13055550000');
+it('correos: quien declaró no tiene nada pendiente; quien duda va a los mensajes; ningún teléfono', () => {
+  const d: BookingMailData = { bookingCode: 'NG-1', experienceTitle: 'Batismo', guestName: 'Ana', guestEmail: 'a@x.com', guests: 5, date: new Date(), timeZone: 'America/Sao_Paulo', operatorName: 'Mar', operatorEmail: 'o@x.com', meetingPoint: null, reason: null, voucherUrl: 'https://s/reserva', reviewUrl: 'https://s', panelUrl: 'https://p', messagesUrl: 'https://p/mensagens/?reserva=NG-1', lang: 'pt', precheck: { status: 'pending', clearedGuests: 0 }, guestPhone: null, operatorPhone: null };
+  expect(guestBookingConfirmed(d).html).toContain('Tire a sua dúvida');
+  expect(guestBookingConfirmed({ ...d, precheck: { status: 'declared', clearedGuests: 5 } }).html).toContain('formulário de saúde');
+  expect(guestBookingConfirmed({ ...d, precheck: null }).html).not.toContain('formulário de saúde');
+  expect(operatorPrecheckPending(d).html).toContain('https://p/mensagens/?reserva=NG-1');
+  for (const m of [guestBookingConfirmed(d), guestPrecheckPending(d), operatorPrecheckPending(d)]) expect(m.html).not.toContain('wa.me');
   expect(guestPrecheckUpdated({ ...d, precheck: { status: 'cleared', clearedGuests: 4 } }).html).toContain('4 de 5 pessoas');
   expect(guestPrecheckUpdated({ ...d, precheck: { status: 'needs_doctor', clearedGuests: 0 } }).html).toContain('não envie à NativaGo');
 });

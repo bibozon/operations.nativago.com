@@ -4,6 +4,7 @@
 // se pierde ni rompe la reserva: queda en cola hasta que se pueda enviar.
 
 import { precheckView } from '@/lib/precheck';
+import { contactOpen } from '@/lib/contactWindow';
 import { startOf } from '@/services/booking/startTime';
 import { amountForArrived, arrivedOf } from '@/lib/arrivals';
 import type { Prisma, PrismaClient } from '@prisma/client';
@@ -24,6 +25,8 @@ import {
   type BookingMailData,
   type RenderedMail,
   guestDepartureDelayed,
+  guestMessageReceived,
+  operatorMessageReceived,
   guestPrecheckPending,
   guestPrecheckUpdated,
   operatorPrecheckPending,
@@ -37,6 +40,7 @@ export type OutboxEvent =
   | 'BOOKING_REMINDER' // ~24 h antes (lo programa el cron: services/notifications/reminders.ts)
   | 'PRECHECK_UPDATED' // el operador anotó el resultado del contacto previo (buceo)
   | 'PRECHECK_PENDING' // falta un día y nadie habló con el viajero
+  | 'MESSAGE_RECEIVED' // mensaje nuevo en la conversación de la reserva
   | 'DEPARTURE_DELAYED' // el operador atrasó la salida
   | 'CHECKED_IN'; // comprobante al viajero en el momento del check-in
 export type OutboxRecipient = 'GUEST' | 'OPERATOR';
@@ -81,6 +85,12 @@ export async function enqueueNotifications(db: Db, bookingId: number, items: Out
   });
 }
 
+/** Conversación de la reserva en el panel. Sin el panel nuevo configurado, el enlace del día. */
+const messagesUrlFor = (code: string, fallback: string): string => {
+  const panel = (process.env.PANEL_PUBLIC_URL ?? '').trim().replace(/\/+$/, '');
+  return /^https?:\/\//.test(panel) ? `${panel}/mensagens/?reserva=${encodeURIComponent(code)}` : fallback;
+};
+
 // Panel del operador: el nuevo (PANEL_PUBLIC_URL), en el día de la reserva; sin él, el CMS detrás del Marketplace
 // (MVP_PUBLIC_URL) o el propio CMS (CMS_PUBLIC_URL). El enlace no lleva datos del viajero.
 export function operatorPanelUrl(mvpBase: string | null, day: string): string {
@@ -113,6 +123,8 @@ async function loadMailData(bookingId: number): Promise<(BookingMailData & { sta
   // Todos los avisos dicen la hora a la que sale de verdad.
   const { delayedTo } = await startOf(booking);
   const links = guestLinks({ code: booking.bookingCode, email: booking.customerEmail, mvpBase });
+  const phones = contactOpen({ status: booking.status, date: booking.date, delayedTo });
+  const panelUrl = operatorPanelUrl(mvpBase, localDateIn(booking.date, safeTimeZone(booking.experience.country?.timezone.ianaName)));
   return {
     bookingCode: booking.bookingCode,
     experienceTitle: booking.experience.title,
@@ -128,11 +140,12 @@ async function loadMailData(bookingId: number): Promise<(BookingMailData & { sta
     reason: booking.cancelReason,
     cancelledAt: booking.cancelledAt,
     precheck: precheckView(booking),
-    guestPhone: booking.customerPhone,
-    operatorPhone: booking.experience.operator.phone ?? null,
+    guestPhone: phones ? booking.customerPhone : null,
+    operatorPhone: phones ? booking.experience.operator.phone ?? null : null,
+    messagesUrl: messagesUrlFor(booking.bookingCode, panelUrl),
     voucherUrl: links.voucherUrl,
     reviewUrl: links.reviewUrl,
-    panelUrl: operatorPanelUrl(mvpBase, localDateIn(booking.date, safeTimeZone(booking.experience.country?.timezone.ianaName))),
+    panelUrl,
     confirmed: booking.status === 'CONFIRMED',
     lang: langForCountry(booking.experience.country?.code),
     checkedInAt: booking.checkedInAt,
@@ -166,6 +179,10 @@ function render(event: string, recipient: string, data: BookingMailData): Render
       return guestPrecheckPending(data);
     case 'PRECHECK_PENDING:OPERATOR':
       return operatorPrecheckPending(data);
+    case 'MESSAGE_RECEIVED:GUEST':
+      return guestMessageReceived(data);
+    case 'MESSAGE_RECEIVED:OPERATOR':
+      return operatorMessageReceived(data);
     case 'DEPARTURE_DELAYED:GUEST':
       return guestDepartureDelayed(data);
     case 'CHECKED_IN:GUEST':

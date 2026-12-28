@@ -8,7 +8,7 @@ const REFUSALS = {
   not_found: { status: 404, error: 'Reserva no encontrada' },
   already_cancelled: { status: 400, error: 'La reserva ya fue cancelada' },
   checked_in: { status: 400, error: 'Ya hiciste el check-in: esta reserva no se puede cancelar.' },
-  too_late: { status: 400, error: 'La hora de la actividad ya llegó: no se puede cancelar en línea. Contacta al operador por WhatsApp.' },
+  too_late: { status: 400, error: 'La hora de la actividad ya llegó: no se puede cancelar en línea. Contacta al operador.' },
 } as const;
 
 // Cancelación por el propio viajero (código + correo). La regla está en services/booking/guestCancellation.ts.

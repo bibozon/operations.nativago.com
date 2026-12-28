@@ -1,4 +1,5 @@
 import type { OperatorBookingRow } from '@/services/operator/dashboard';
+import { contactOpen } from '@/lib/contactWindow';
 import { formatPrice } from '@/domain/entities/Money';
 import { cancelOperatorBooking } from '@/services/operator/bookingActions';
 
@@ -50,7 +51,7 @@ export function OperatorBookingsTable({
               <td className="px-3 py-2 text-sm font-medium text-slate-900">{b.experience.title}</td>
               <td className="px-3 py-2 text-sm text-slate-700">
                 <div>{b.customerName}</div>
-                {b.customerPhone && <div className="text-xs text-slate-400">{b.customerPhone}</div>}
+                {b.customerPhone && contactOpen(b) && <div className="text-xs text-slate-400">{b.customerPhone}</div>}
               </td>
               <td className="px-3 py-2 text-center text-sm text-slate-700">{b.guests}</td>
               <td className="px-3 py-2 text-right text-sm text-slate-900">{formatPrice(Number(b.amount), currencyCode)}</td>

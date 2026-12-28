@@ -1,3 +1,4 @@
+import { declaration } from '@/services/booking/precheck';
 import { enqueueNotifications, flushForBooking } from '@/services/notifications/outbox';
 import { dayUsage } from '@/services/booking/capacity';
 import { initialStatus } from '@/services/booking/transitions';
@@ -70,7 +71,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 });
   }
 
-  const { experienceId, date, guests, customerName, customerEmail, customerPhone, successUrl, cancelUrl, acceptedRequirements } = data as {
+  const { experienceId, date, guests, customerName, customerEmail, customerPhone, successUrl, cancelUrl, acceptedRequirements, requirementsDoubt } = data as {
     experienceId?: string;
     date?: string;
     guests?: number;
@@ -80,6 +81,8 @@ export async function POST(req: NextRequest) {
     successUrl?: string;
     cancelUrl?: string;
     acceptedRequirements?: boolean;
+    /** Tiene una duda sobre los requisitos: reserva igual y pregunta por los mensajes. */
+    requirementsDoubt?: boolean;
   };
 
   if (!experienceId || !date || !guests || !customerName || !customerEmail) {
@@ -110,11 +113,11 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Experience has no country configured' }, { status: 500 });
   }
 
-  // Contacto previo (buceo y otras de riesgo): sin teléfono el operador no puede hablar con el viajero, y él debe haber leído
-  // los requisitos. Queda en el historial que los aceptó.
+  // Requisitos (buceo y otras de riesgo): el viajero los lee y declara que los cumple. El WhatsApp se usa el día de la salida
+  // (el operador lo ve desde 2 h antes: lib/contactWindow.ts). Queda en el historial lo que declaró.
   if (exp.precheckRequired) {
     if (String(customerPhone ?? '').replace(/\D/g, '').length < 10) {
-      return NextResponse.json({ error: 'Esta actividad exige un WhatsApp: el operador hablará contigo antes de la salida.', code: 'phone_required' }, { status: 400 });
+      return NextResponse.json({ error: 'Esta actividad exige un WhatsApp: el operador lo usa el día de la salida.', code: 'phone_required' }, { status: 400 });
     }
     if (acceptedRequirements !== true) {
       return NextResponse.json({ error: 'Lee y acepta los requisitos de la actividad para reservar.', code: 'requirements_required' }, { status: 400 });
@@ -242,9 +245,10 @@ export async function POST(req: NextRequest) {
           type: 'CREATED',
           toStatus: created.status,
           actorRole: 'CUSTOMER',
-          reason: exp.precheckRequired ? 'Leyó y aceptó los requisitos de la actividad' : null,
+          reason: exp.precheckRequired ? (requirementsDoubt === true ? 'Leyó los requisitos y tiene una duda' : 'Leyó los requisitos y declaró que los cumple') : null,
         },
       });
+      if (exp.precheckRequired) await tx.bookingPrecheck.create({ data: { bookingId: created.id, ...declaration(safeGuests, requirementsDoubt === true) } });
       await enqueueNotifications(tx, created.id, [
         // Un solo correo al viajero: «confirmada» si ya lo está, o «pedido recibido» si espera al operador.
         { event: created.status === 'CONFIRMED' ? 'BOOKING_CONFIRMED' : 'BOOKING_CREATED', recipientRole: 'GUEST' },
@@ -334,8 +338,9 @@ export async function POST(req: NextRequest) {
       redirectUrl,
       operator: {
         name: exp.operator.name,
-        email: exp.operator.email,
-        phone: exp.operator.phone,
+        // Sin contacto directo al reservar: se habla por los mensajes (lib/contactWindow.ts).
+        email: null,
+        phone: null,
       },
     },
     { status: 201 },

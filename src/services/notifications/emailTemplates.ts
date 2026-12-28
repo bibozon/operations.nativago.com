@@ -40,6 +40,9 @@ export interface BookingMailData {
   precheck?: PrecheckView | null;
   /** Hora reservada, solo si la salida se atrasó (`date` lleva la nueva). */
   originalDate?: Date | null;
+  /** Conversación de la reserva en el panel (operador). */
+  messagesUrl?: string;
+  /** Teléfonos: solo desde 2 h antes de la salida (lib/contactWindow.ts); antes llegan vacíos. */
   guestPhone?: string | null;
   operatorPhone?: string | null;
 }
@@ -138,7 +141,9 @@ export function operatorNewBooking(d: BookingMailData): RenderedMail {
   const ask = pt
     ? (d.confirmed ? 'Ela já está confirmada e os lugares saíram da venda. Se você não puder atender, cancele no painel e escreva o motivo: o viajante é avisado na hora.' : 'O viajante está esperando a sua resposta: confirme ou cancele no painel.')
     : (d.confirmed ? 'Ya está confirmada y los lugares salieron de la venta. Si no puedes atenderla, cancélala en el panel y escribe el motivo: el viajero recibe el aviso al momento.' : 'El viajero espera tu respuesta: confírmala o cancélala en el panel.');
-  const talk = d.precheck ? amberBox(pt ? 'Fale com o viajante antes da saída' : 'Habla con el viajero antes de la salida', `${pt ? 'Confirme os requisitos e marque o resultado no painel.' : 'Confirma los requisitos y marca el resultado en el panel.'}${waLink(d.guestPhone) ? ` <a href="${waLink(d.guestPhone)}">WhatsApp</a>.` : ''}`) : '';
+  const talk = d.precheck?.status === 'pending'
+    ? amberBox(pt ? 'O viajante tem uma dúvida sobre os requisitos' : 'El viajero tiene una duda sobre los requisitos', `${pt ? 'Responda pelas mensagens e marque o resultado no painel.' : 'Responde por los mensajes y marca el resultado en el panel.'} <a href="${esc(d.messagesUrl ?? d.panelUrl)}">${pt ? 'Abrir as mensagens' : 'Abrir los mensajes'}</a>.`)
+    : d.precheck ? amberBox(pt ? 'Requisitos' : 'Requisitos', pt ? 'O viajante leu e declarou que cumpre. Aplique o formulário de saúde do seu centro antes de começar.' : 'El viajero los leyó y declaró que los cumple. Aplica el formulario de salud de tu centro antes de empezar.') : '';
   const body = pt
     ? `<p>Olá <strong>${esc(d.operatorName)}</strong>,</p>
        <p>Você tem uma nova reserva de <strong>${esc(d.guestName)}</strong>. ${ask}</p>
@@ -187,13 +192,37 @@ const waLink = (phone: string | null | undefined): string | null => {
 };
 const amberBox = (title: string, text: string) => `<div style="background:#FFF7ED;border-radius:10px;padding:12px 16px;margin:0 0 16px"><p style="margin:0;font-weight:700;color:#9A3412">${title}</p><p style="margin:4px 0 0">${text}</p></div>`;
 
-/** «Falta falar com o operador»: en la confirmación y en el aviso de la víspera. */
+/** Requisitos: en la confirmación y en el aviso de la víspera. Lo normal es que ya los declaró; si tiene una duda, la pregunta. */
 function talkFirst(d: BookingMailData): string {
   if (!d.precheck || d.precheck.status === 'cleared') return '';
-  const wa = waLink(d.operatorPhone);
-  return d.lang === 'pt'
-    ? amberBox('Falta falar com o operador antes da saída', `Ele vai chamar você no WhatsApp para confirmar os requisitos, como idade, experiência, voos próximos e o formulário de saúde do próprio centro. Não envie dados de saúde à NativaGo.${wa ? ` <a href="${wa}">Falar agora</a>.` : ''}`)
-    : amberBox('Falta hablar con el operador antes de la salida', `Te escribirá por WhatsApp para confirmar los requisitos, como edad, experiencia, vuelos cercanos y el formulario de salud del propio centro. No envíes datos de salud a NativaGo.${wa ? ` <a href="${wa}">Hablar ahora</a>.` : ''}`);
+  const pt = d.lang === 'pt';
+  if (d.precheck.status === 'declared') {
+    return pt
+      ? amberBox('No dia da atividade', 'O centro aplica o próprio formulário de saúde antes de começar. Se alguma resposta pedir liberação médica, leve o atestado. A decisão final é do instrutor.')
+      : amberBox('El día de la actividad', 'El centro aplica su propio formulario de salud antes de empezar. Si alguna respuesta pide aprobación médica, lleva el certificado. La decisión final es del instructor.');
+  }
+  return pt
+    ? amberBox('Tire a sua dúvida antes da saída', `Escreva ao operador pelas mensagens da sua reserva. Dúvidas de saúde: consulte o seu médico e leve o atestado ao centro; não escreva dados de saúde nas mensagens. <a href="${esc(d.voucherUrl)}">Abrir as mensagens</a>.`)
+    : amberBox('Resuelve tu duda antes de la salida', `Escríbele al operador por los mensajes de tu reserva. Dudas de salud: consulta a tu médico y lleva el certificado al centro; no escribas datos de salud en los mensajes. <a href="${esc(d.voucherUrl)}">Abrir los mensajes</a>.`);
+}
+
+// Mensaje nuevo en la conversación. El texto no va en el correo: puede traer algo privado y así se responde en un solo lugar.
+export function guestMessageReceived(d: BookingMailData): RenderedMail {
+  const pt = d.lang === 'pt';
+  const body = `<p>${pt ? 'Olá' : 'Hola'} <strong>${esc(d.guestName)}</strong>,</p>
+    <p>${pt ? `Você tem uma mensagem nova sobre <strong>${esc(d.experienceTitle)}</strong> (reserva ${esc(d.bookingCode)}).` : `Tienes un mensaje nuevo sobre <strong>${esc(d.experienceTitle)}</strong> (reserva ${esc(d.bookingCode)}).`}</p>
+    ${button(d.voucherUrl, pt ? 'Ler e responder' : 'Leer y responder')}
+    <p style="font-size:14px;color:#5b564d">${pt ? 'Responda pela página da reserva, não por este e-mail.' : 'Responde en la página de la reserva, no por este correo.'}</p>`;
+  const title = pt ? 'Mensagem nova na sua reserva' : 'Mensaje nuevo en tu reserva';
+  return { to: d.guestEmail, subject: `${title} — ${d.experienceTitle}`, html: layout(title, '#0EAEBC', body, '© 2026 NativaGo') };
+}
+export function operatorMessageReceived(d: BookingMailData): RenderedMail {
+  const pt = d.lang === 'pt';
+  const body = `<p>${pt ? 'Olá' : 'Hola'} <strong>${esc(d.operatorName)}</strong>,</p>
+    <p>${pt ? `<strong>${esc(d.guestName)}</strong> escreveu sobre a reserva ${esc(d.bookingCode)}, <strong>${esc(d.experienceTitle)}</strong>, ${esc(dateLabel(d))}.` : `<strong>${esc(d.guestName)}</strong> escribió sobre la reserva ${esc(d.bookingCode)}, <strong>${esc(d.experienceTitle)}</strong>, ${esc(dateLabel(d))}.`}</p>
+    ${button(d.messagesUrl ?? d.panelUrl, pt ? 'Ler e responder' : 'Leer y responder')}`;
+  const title = pt ? 'Um viajante escreveu para você' : 'Un viajero te escribió';
+  return { to: d.operatorEmail, subject: `${title} — ${d.experienceTitle}`, html: layout(title, '#0EAEBC', body, '© 2026 NativaGo') };
 }
 
 // El operador atrasó la salida — al viajero. Lo primero que se lee es la hora nueva.
@@ -215,21 +244,20 @@ export function guestDepartureDelayed(d: BookingMailData): RenderedMail {
 export function guestPrecheckPending(d: BookingMailData): RenderedMail {
   const pt = d.lang === 'pt';
   const body = `<p>${pt ? 'Olá' : 'Hola'} <strong>${esc(d.guestName)}</strong>,</p>
-    <p>${pt ? `Sua atividade <strong>${esc(d.experienceTitle)}</strong> está chegando e o operador ainda não registrou a conversa com você.` : `Tu actividad <strong>${esc(d.experienceTitle)}</strong> se acerca y el operador todavía no registró la conversación contigo.`}</p>
+    <p>${pt ? `Sua atividade <strong>${esc(d.experienceTitle)}</strong> está chegando e a sua dúvida sobre os requisitos ainda está aberta.` : `Tu actividad <strong>${esc(d.experienceTitle)}</strong> se acerca y tu duda sobre los requisitos sigue abierta.`}</p>
     ${talkFirst(d)}${button(d.voucherUrl, pt ? 'Ver minha reserva' : 'Ver mi reserva')}`;
-  const title = pt ? 'Falta falar com o operador' : 'Falta hablar con el operador';
+  const title = pt ? 'Tire a sua dúvida antes da saída' : 'Resuelve tu duda antes de la salida';
   return { to: d.guestEmail, subject: `${title} — ${d.experienceTitle}`, html: layout(title, '#FA9008', body, '© 2026 NativaGo') };
 }
 
 // Lo mismo — al operador.
 export function operatorPrecheckPending(d: BookingMailData): RenderedMail {
   const pt = d.lang === 'pt';
-  const wa = waLink(d.guestPhone);
   const body = `<p>${pt ? 'Olá' : 'Hola'} <strong>${esc(d.operatorName)}</strong>,</p>
-    <p>${pt ? `Falta pouco para <strong>${esc(d.experienceTitle)}</strong> (reserva ${esc(d.bookingCode)}, ${esc(d.guestName)}) e o contato prévio não foi registrado.` : `Falta poco para <strong>${esc(d.experienceTitle)}</strong> (reserva ${esc(d.bookingCode)}, ${esc(d.guestName)}) y el contacto previo no fue registrado.`}</p>
-    <p>${pt ? 'Fale com o viajante e marque no painel: liberado, precisa de atestado ou não pode.' : 'Habla con el viajero y marca en el panel: liberado, necesita certificado médico o no puede.'}</p>
-    ${wa ? button(wa, pt ? 'Chamar no WhatsApp' : 'Escribir por WhatsApp') : ''}${button(d.panelUrl, pt ? 'Abrir o painel' : 'Abrir el panel')}`;
-  const title = pt ? 'Falta falar com o viajante' : 'Falta hablar con el viajero';
+    <p>${pt ? `Falta pouco para <strong>${esc(d.experienceTitle)}</strong> (reserva ${esc(d.bookingCode)}, ${esc(d.guestName)}) e a dúvida dele sobre os requisitos ainda está aberta.` : `Falta poco para <strong>${esc(d.experienceTitle)}</strong> (reserva ${esc(d.bookingCode)}, ${esc(d.guestName)}) y su duda sobre los requisitos sigue abierta.`}</p>
+    <p>${pt ? 'Responda pelas mensagens e marque no painel: liberado, precisa de atestado ou não pode.' : 'Responde por los mensajes y marca en el panel: liberado, necesita certificado médico o no puede.'}</p>
+    ${button(d.messagesUrl ?? d.panelUrl, pt ? 'Responder ao viajante' : 'Responder al viajero')}${button(d.panelUrl, pt ? 'Abrir o painel' : 'Abrir el panel')}`;
+  const title = pt ? 'Falta responder ao viajante' : 'Falta responderle al viajero';
   return { to: d.operatorEmail, subject: `${title} — ${d.experienceTitle}`, html: layout(title, '#FA9008', body, '© 2026 NativaGo') };
 }
 
@@ -241,7 +269,7 @@ export function guestPrecheckUpdated(d: BookingMailData): RenderedMail {
   const some = ok && n < d.guests ? (pt ? ` Liberadas: ${n} de ${d.guests} pessoas.` : ` Liberadas: ${n} de ${d.guests} personas.`) : '';
   const text = ok
     ? (pt ? `<strong>${esc(d.operatorName)}</strong> confirmou que está tudo certo para a sua atividade.${some} A decisão final é do instrutor, no dia.` : `<strong>${esc(d.operatorName)}</strong> confirmó que todo está listo para tu actividad.${some} La decisión final es del instructor, ese día.`)
-    : (pt ? `<strong>${esc(d.operatorName)}</strong> pediu um atestado médico para você participar. Entregue direto ao operador: não envie à NativaGo.` : `<strong>${esc(d.operatorName)}</strong> pidió un certificado médico para que participes. Entrégalo directamente al operador: no lo envíes a NativaGo.`);
+    : (pt ? `<strong>${esc(d.operatorName)}</strong> pediu um atestado médico para você participar. Leve no dia e entregue ao centro: não envie à NativaGo nem pelas mensagens.` : `<strong>${esc(d.operatorName)}</strong> pidió un certificado médico para que participes. Llévalo ese día y entrégalo al centro: no lo envíes a NativaGo ni por los mensajes.`);
   const title = ok ? (pt ? 'Tudo certo com o operador' : 'Todo listo con el operador') : (pt ? 'O operador pediu um atestado' : 'El operador pidió un certificado');
   const body = `<p>${pt ? 'Olá' : 'Hola'} <strong>${esc(d.guestName)}</strong>,</p><p>${text}</p>${button(d.voucherUrl, pt ? 'Ver minha reserva' : 'Ver mi reserva')}`;
   return { to: d.guestEmail, subject: `${title} — ${d.experienceTitle}`, html: layout(title, ok ? '#10B981' : '#FA9008', body, '© 2026 NativaGo') };

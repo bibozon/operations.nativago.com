@@ -52,7 +52,7 @@ export async function performCheckIn(params: {
 
   // No bloquea: la decisión final es del instructor, en persona. Pero queda escrito que faltaba el visto bueno.
   const precheck = precheckView(booking);
-  const note = precheck && precheck.status !== 'cleared' ? 'Sin visto bueno del contacto previo' : null;
+  const note = precheck && precheck.status !== 'cleared' && precheck.status !== 'declared' ? 'Sin visto bueno del contacto previo' : null;
 
   const checkIn = await recordCheckIn({ bookingCode: params.bookingCode, note, actor: params.actor, arrived: params.arrived, startsAt: start, at: new Date(now), offline: now !== received });
   if (!checkIn.ok) return { ok: false, reason: checkIn.reason };

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/db';
 import { precheckView } from '@/lib/precheck';
+import { contactOpen } from '@/lib/contactWindow';
 import { startOf } from '@/services/booking/startTime';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -59,7 +60,8 @@ export async function GET(
     createdAt: booking.createdAt,
     meetingPoint: booking.experience.meetingPoint,
     meetingPointPhoto: booking.experience.meetingPointPhoto,
-    operatorPhone: booking.experience.operator.phone,
+    // Solo confirmada y desde 2 h antes de la salida; antes se habla por los mensajes.
+    operatorPhone: contactOpen({ status: booking.status, date: booking.date, delayedTo }) ? booking.experience.operator.phone : null,
     // Si hubo check-in (asistencia confirmada): el sitio solo ofrece «avaliar» a quien vino.
     checkedIn: booking.checkedInAt !== null,
     // Contacto previo del operador (null si la actividad no lo exige). Solo el resultado, nunca datos de salud.

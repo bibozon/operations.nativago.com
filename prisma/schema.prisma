@@ -284,6 +284,7 @@ model Booking {
   country    Country?   @relation(fields: [countryId], references: [id])
   review     Review?
   precheck   BookingPrecheck?
+  supportCases SupportCase[]
 }
 
 // Contacto previo del operador en actividades de riesgo. Solo el RESULTADO: nunca datos de salud (LGPD); el formulario
@@ -292,11 +293,50 @@ model BookingPrecheck {
   id            String   @id @default(cuid())
   bookingId     Int      @unique
   booking       Booking  @relation(fields: [bookingId], references: [id], onDelete: Cascade)
-  result        String   // CLEARED | NEEDS_DOCTOR | NOT_FIT
+  result        String   // DECLARED | QUESTION (viajero) | CLEARED | NEEDS_DOCTOR (operador)
   clearedGuests Int      @default(0)
   createdById   Int?
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
+}
+
+// Conversaciones y casos. `kind`: BOOKING_CHAT (viajero y operador, una por reserva: protocol = C-<código>) o SUPPORT (viajero
+// y NativaGo, con plazo). Los teléfonos, correos y enlaces se ocultan ANTES de guardar (services/conversation/moderation.ts).
+model SupportCase {
+  id           String    @id @default(cuid())
+  protocol     String    @unique // número que ve la persona
+  kind         String    // BOOKING_CHAT | SUPPORT
+  topic        String?   // booking | complaint | data | other
+  priority     String    @default("NORMAL") // URGENT | HIGH | NORMAL | LOW
+  status       String    @default("OPEN") // OPEN | CLOSED
+  bookingId    Int?
+  booking      Booking?  @relation(fields: [bookingId], references: [id], onDelete: SetNull)
+  name         String
+  email        String
+  lang         String    @default("pt")
+  assignedToId Int?
+  dueAt        DateTime?
+  firstReplyAt DateTime?
+  closedAt     DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+  messages     SupportMessage[]
+
+  @@index([bookingId])
+  @@index([kind, status, dueAt])
+}
+
+model SupportMessage {
+  id        String      @id @default(cuid())
+  caseId    String
+  case      SupportCase @relation(fields: [caseId], references: [id], onDelete: Cascade)
+  sender    String      // GUEST | OPERATOR | NATIVAGO | SYSTEM
+  authorId  Int?        // usuario del panel; vacío si escribe el viajero
+  body      String      // vacío = borrado por quien lo escribió
+  internal  Boolean     @default(false) // nota que solo ve NativaGo
+  createdAt DateTime    @default(now())
+
+  @@index([caseId, createdAt])
 }
 
 enum PaymentStatus {

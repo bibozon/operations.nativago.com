@@ -84,7 +84,21 @@ const db: any = {
   booking,
   user,
   review,
-  bookingPrecheck: { async upsert({ where, create, update }: any) { const b = state.bookings.find((x: any) => x.id === where.bookingId); b.precheck = b.precheck ? { ...b.precheck, ...update } : { ...create }; return b.precheck; } },
+  bookingPrecheck: { async create({ data }: any) { const b = state.bookings.find((x: any) => x.id === data.bookingId); return (b.precheck = data); }, async upsert({ where, create, update }: any) { const b = state.bookings.find((x: any) => x.id === where.bookingId); b.precheck = b.precheck ? { ...b.precheck, ...update } : { ...create }; return b.precheck; } },
+  supportCase: {
+    async findUnique({ where }: any) { const c = (state.cases ?? []).find((x: any) => x.protocol === where.protocol); return c ? { ...c, messages: (state.messages ?? []).filter((m: any) => m.caseId === c.id).sort((a: any, b: any) => a.createdAt - b.createdAt) } : null; },
+    async upsert({ where, create, update }: any) { let c = (state.cases ??= []).find((x: any) => x.protocol === where.protocol); if (c) Object.assign(c, update); else state.cases.push(c = { id: `c${state.cases.length + 1}`, firstReplyAt: null, updatedAt: new Date(), ...create }); return c; },
+    async update({ where, data }: any) { return Object.assign(state.cases.find((x: any) => x.id === where.id), data); },
+    async findMany({ where }: any) {
+      const op = where.booking.is.experience?.operatorId;
+      return (state.cases ?? []).map((c: any) => ({ ...c, booking: state.bookings.find((b: any) => b.id === c.bookingId), messages: (state.messages ?? []).filter((m: any) => m.caseId === c.id).reverse() })).filter((c: any) => !op || c.booking.experience.operatorId === op);
+    },
+  },
+  supportMessage: {
+    async create({ data }: any) { const m = { id: `m${(state.messages ??= []).length + 1}`, authorId: null, internal: false, createdAt: new Date(), ...data }; state.messages.push(m); return m; },
+    async findMany({ where }: any) { return (state.messages ?? []).filter((m: any) => m.caseId === where.caseId && !m.internal && m.createdAt >= where.createdAt.gte).sort((a: any, b: any) => b.createdAt - a.createdAt); },
+    async updateMany({ where, data }: any) { const c = (state.cases ?? []).find((x: any) => x.protocol === where.case.protocol); const m = (state.messages ?? []).find((x: any) => x.id === where.id && x.caseId === c?.id && x.sender === where.sender && (where.authorId === undefined || x.authorId === where.authorId)); if (m) Object.assign(m, data); return { count: m ? 1 : 0 }; },
+  },
   bookingEvent: { async create({ data }: any) { state.events.push(data); } },
   experience: {
     async findUnique({ where }: any) { const e = (state.experiences ?? []).find((x: any) => x.id === where.id); return e ? { ...e } : null; }, // copia, como Prisma
